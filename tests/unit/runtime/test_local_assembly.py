@@ -39,6 +39,7 @@ from vlah.runtime.local_assembly import (
     worker_harness,
 )
 from vlah.runtime.map_scripts import NOT_RUN_OUTPUT, SandboxedScriptRunner
+from vlah.runtime.stack import Check, RunCommand
 
 pytestmark = pytest.mark.runtime
 
@@ -230,6 +231,39 @@ def test_run_neither_reuses_a_run_id_nor_resumes_a_missing_run(tmp_path: Path) -
                 runs_root=runs_root,
             )
         )
+
+
+def test_the_stack_preflight_counts_the_memory_herd_yaml_gives_each_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 12-worker run with 1g containers was refused for needing 24 GiB: the
+    pre-flight assumed 2g a worker whatever herd.yaml said."""
+    root = example_problem(tmp_path)
+    herd_path = root / "herd.yaml"
+    config = yaml.safe_load(herd_path.read_text(encoding="utf-8"))
+    config["executor"]["settings"]["resources"] = {"cpus": 1, "memory": "1g"}
+    herd_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    seen: list[tuple[int, str]] = []
+
+    def failing_check(
+        run: RunCommand, *, image: str, worker_count: int, memory_text: str
+    ) -> list[Check]:
+        seen.append((worker_count, memory_text))
+        return [Check(name="docker", passed=False, detail="stopped by the test")]
+
+    monkeypatch.setattr("vlah.runtime.command.check_stack", failing_check)
+    with pytest.raises(ValueError, match="the stack is not ready"):
+        run_problem(
+            RunRequest(
+                problem_root=root,
+                arm="S2",
+                worker_count=12,
+                duration_hours=0.01,
+                runs_root=tmp_path / "runs",
+                stack="docker",
+            )
+        )
+    assert seen == [(12, "1g")]
 
 
 def test_run_refuses_an_unsigned_problem_or_one_without_slots(tmp_path: Path) -> None:

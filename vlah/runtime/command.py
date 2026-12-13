@@ -26,7 +26,7 @@ from vlah.core.types.base import FrozenModel
 from vlah.core.types.clock import Clock, SystemClock
 from vlah.runtime.api import Report
 from vlah.runtime.herd import HerdRun, build_herd
-from vlah.runtime.local_assembly import LocalAssembly, setting_text
+from vlah.runtime.local_assembly import LocalAssembly, container_resources, setting_text
 from vlah.runtime.stack import (
     DEFAULT_WORKER_IMAGE,
     check_stack,
@@ -186,12 +186,14 @@ def run_problem(request: RunRequest, stream: TextIO = sys.stdout) -> Report:
     record = run_record(request, runs_root, clock)
     run_id = record.run_id
     if request.stack == "docker":
-        image = setting_text(problem.herd_config.executor.settings, "image")
+        executor_settings = problem.herd_config.executor.settings
+        image = setting_text(executor_settings, "image")
         failed = print_checks(
             check_stack(
                 run_command,
                 image=image or DEFAULT_WORKER_IMAGE,
                 worker_count=record.worker_count,
+                memory_text=container_resources(executor_settings).memory,
             ),
             stream,
         )
