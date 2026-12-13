@@ -14,6 +14,7 @@ the environment (clone_environment), never in a URL or a file.
 """
 
 import gzip
+import os
 import secrets
 import subprocess
 import threading
@@ -31,6 +32,9 @@ from starlette.routing import Route
 from vlah.core.types.ids import ActorId
 
 UPLOAD_PACK = "git-upload-pack"
+# The only variables git gets from the herd's own environment. On macOS /usr/bin/git
+# is a launcher that reads DEVELOPER_DIR to find the real git.
+INHERITED_VARIABLES = ("DEVELOPER_DIR",)
 RECEIVE_PACK = "git-receive-pack"
 REPOSITORY_NAME = "blackboard.git"
 BEARER_PREFIX = "Bearer "
@@ -82,7 +86,15 @@ def git_upload_pack(
         capture_output=True,
         timeout=GIT_TIMEOUT_SECONDS,
         check=False,
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin", **environment},
+        env={
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            **{
+                name: os.environ[name]
+                for name in INHERITED_VARIABLES
+                if name in os.environ
+            },
+            **environment,
+        },
     )
     if completed.returncode != 0:
         raise RuntimeError(
