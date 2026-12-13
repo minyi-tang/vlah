@@ -9,6 +9,7 @@ import pytest
 
 from vlah.runtime.stack import (
     COMPOSE_PROJECT,
+    REDIS_CLI,
     CommandResult,
     check_kind,
     check_stack,
@@ -128,6 +129,9 @@ def test_up_and_down_drive_compose_with_the_generated_file() -> None:
         answers={
             "docker ps": CommandResult(exit_code=0, stdout="c1\nc2\n", stderr=""),
             "network ls": CommandResult(exit_code=0, stdout="n1\n", stderr=""),
+            "--scan": CommandResult(
+                exit_code=0, stdout="r-1:k:task/t-00001\nr-1:z:queue\n", stderr=""
+            ),
         }
     )
     stream = io.StringIO()
@@ -135,10 +139,12 @@ def test_up_and_down_drive_compose_with_the_generated_file() -> None:
     assert ("docker", "rm", "-f", "c1", "c2") in leftovers.calls
     assert ("docker", "network", "rm", "n1") in leftovers.calls
     assert ("docker", "ps", "-aq", "--filter", "label=vlah.run=r-1") in leftovers.calls
-    assert not any(
-        "compose" in call for call in leftovers.calls
-    ), "one run: services stay up"
+    assert not any("down" in call for call in leftovers.calls), "services stay up"
     assert "removed 2 container(s) and 1 network(s) of run r-1" in stream.getvalue()
+    redis_cli = ("docker", "compose", "-p", COMPOSE_PROJECT, "-f", "-", *REDIS_CLI)
+    assert (*redis_cli, "--scan", "--pattern", "r-1:*") in leftovers.calls
+    assert (*redis_cli, "del", "r-1:k:task/t-00001", "r-1:z:queue") in leftovers.calls
+    assert "removed 2 Redis key(s) of run r-1" in stream.getvalue()
 
     everything = ScriptedDocker(answers={})
     assert stack_down(everything, io.StringIO(), run_id=None, remove_volumes=True) == 0

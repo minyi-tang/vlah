@@ -181,6 +181,26 @@ def test_a_rebuilt_run_keeps_its_store_and_its_calibration(tmp_path: Path) -> No
         second_assembly.close()
 
 
+def test_a_new_run_refuses_keys_an_earlier_run_left_under_its_id(
+    tmp_path: Path,
+) -> None:
+    """Redis on the stack kept the queue and follow-ups of an earlier run with the same
+    id; the new run started on top of them and never ran its own follow-ups (#174)."""
+    root = example_problem(tmp_path)
+    problem = load_problem(root)
+    context = run_context(problem, root / ".herd" / "runs" / "r-1")
+    context.run_root.mkdir(parents=True)
+    key_value_store(problem.herd_config, context).set("followup/6", b"t-00017", None)
+    assembly = LocalAssembly(allow_unenforced_egress=True)
+    try:
+        with pytest.raises(
+            ValueError, match="already holds 1 key.*stack down --run r-1"
+        ):
+            assembly.build(context)
+    finally:
+        assembly.close()
+
+
 def test_herd_yaml_can_keep_the_run_state_in_redis(tmp_path: Path) -> None:
     problem = toy_problem(tmp_path)
     herd_config = problem.herd_config.model_copy(
