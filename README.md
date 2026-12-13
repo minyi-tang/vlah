@@ -175,7 +175,7 @@ VLAH is a standalone runtime that touches the outside world only through six por
 
 VLAH is built on a bet that hasn't been proven yet: **with the same time and the same judge budget, agents that share what they learn will beat the same agents working alone and merged the same way.** The first thing we ship is the experiment that tests this bet. We will publish the result whichever way it comes out.
 
-**As of 2026-11-01, VLAH is alpha.** The herd runs end to end on a real problem with real LLM workers, on one machine, in Docker containers and in Kubernetes pods on kind. Interfaces still change, and a stranger cannot yet follow the quickstart to the end. The roadmap with issue numbers is [#3](https://github.com/minyi-tang/vlah/issues/3); the questions only the maintainer answers are in [docs/open-questions.md](docs/open-questions.md).
+**As of 2026-12-13, VLAH is alpha.** The herd runs end to end on a real problem with real LLM workers, on one machine, in Docker containers and in Kubernetes pods on kind. Twelve workers in containers have run for thirty minutes with no failed session. It is not pre-alpha, because real runs finish and produce a verified result. It is not beta, because interfaces still change, a stranger cannot yet follow the quickstart to the end ([#169](https://github.com/minyi-tang/vlah/issues/169)), and the comparison the project exists for has not been run. The roadmap with issue numbers is [#3](https://github.com/minyi-tang/vlah/issues/3); the questions only the maintainer answers are in [docs/open-questions.md](docs/open-questions.md).
 
 ### Where each piece stands
 
@@ -186,14 +186,14 @@ VLAH is built on a bet that hasn't been proven yet: **with the same time and the
 | Watch and steer a run: `vlah status`, `events`, `search`, `report`, `inbox`, `stop`, `demo`; durable runs with `--resume`; critic holdout checks | done |
 | Local stack: scripted worker, Docker executor, blackboard over HTTP, Redis store, Kubernetes executor on kind, `vlah stack` | done, 2026-10-26 |
 | Testbed: two synthetic problems, a slow judge, an automatic scorecard | built; problem A is not yet hard enough to serve as the gate ([#81](https://github.com/minyi-tang/vlah/issues/81)) |
-| Testbed herd arm, `vlah arm run` | in review ([#122](https://github.com/minyi-tang/vlah/issues/122)) |
+| Testbed herd arm, `vlah arm run` | done, 2026-12-13; two failure paths to fix before a run with LLM workers ([#179](https://github.com/minyi-tang/vlah/issues/179)) |
 | Candidates as changes to a whole repository; the `report/` files | not started ([#117](https://github.com/minyi-tang/vlah/issues/117), [#118](https://github.com/minyi-tang/vlah/issues/118)) |
 | Pilot and preregistration tooling | not started ([#124](https://github.com/minyi-tang/vlah/issues/124)) |
-| Installable packages and releases | PRs open |
+| Installable packages and releases | both packages build and install from local wheels; neither name is on PyPI yet and publishing is off |
 | S3 adapter, the lead agent, Slack | later |
 | The herd improves its own code, scored by the testbed | later |
 
-Tests: 754 collected, of which 30 are the L0 assertions from the design (none `xfail`), 17 need Docker or kind, 2 are the smoke tests. Every push runs lint, types, the default selection, the testbed self-checks, the Docker `infra` job and a check that git tracks no hidden testbed material. A nightly workflow runs the kind suite.
+Tests: 931 collected, of which 30 are the L0 assertions from the design (none `xfail`), 18 need Docker or kind, 2 are the smoke tests. Every push runs lint, types, the default selection, the testbed self-checks, the Docker `infra` job and a check that git tracks no hidden testbed material. A nightly workflow runs the kind suite.
 
 ### What the first runs showed
 
@@ -219,11 +219,37 @@ In S2 every worker built on a baseline that held another worker's merge. One wor
 
 **Most of what broke was plumbing.** The first three real runs each failed for a reason the unit tests could not see: the sandbox root sat inside the run directory, the sandbox profile denied the session's own log files, and a worker submitted its whole clone, `.git` included, as the candidate ([#109](https://github.com/minyi-tang/vlah/pull/109)). Each took one run to find and one fix. The lesson: run the real loop early and often, and treat every new executor as unproven until an LLM worker has gone through it.
 
+### What a twelve-worker run showed
+
+On 2026-12-13 the herd ran at twelve workers for the first time, and then one worker ran alone on the same problem. The problem: improve a travelling-salesman solver in pure Python that gets two seconds per instance. The judge runs the solver in an offline container on hidden published benchmark instances of 1,000 to 18,500 cities and scores the published optimal length divided by the solver's length, so 1.0 is optimal. Workers are Claude Code sessions on Claude Opus 5.5 in Docker containers, with no web tools and a network that reaches only the tool server and the model gateway. Both runs had thirty minutes and at most 70 judge runs. The problem's files are not in this repository yet.
+
+| | Herd, 12 workers | Solo, 1 worker |
+| --- | --- | --- |
+| Verdict on the hidden holdout set, from a baseline of 0.58 | 0.984 | 0.980 |
+| Minutes to pass the 0.95 target | 4.3 | 19.1 |
+| Merges kept | 5 | 3 |
+| Judge runs used | 23 | 6 |
+| Worker sessions | 47 | 4 |
+| Cost at list prices, estimated | $47 | $3.60 |
+
+Both runs exited cleanly: no failed session, no rate limiting, no container left behind. Each final solver was scored again, twice, outside the run.
+
+**The herd was four times faster and no better at the end.** On the 15 hidden instances neither run was tuned against, the herd's solver leads by 0.002 with a standard error of 0.002, and wins on 7 of them. On the largest public instance the solo solver is the better one, 0.979 against 0.969. The herd leads by 0.014 on the 10 development instances, the set every candidate in the run was scored on. This is one run of each, it compares a herd with one agent and not sharing with isolation, and it says nothing about the bet.
+
+**The problem saturated, and the run kept spending.** The herd's deliverable reached 0.983 on the development set in under five minutes. The remaining twenty-five minutes, most of the tokens, added 0.003: of 14 later candidates one merged and 12 were below noise. Reaching the target raises an escalation for a human and stops nothing, by design, so an unattended run pays for the whole time limit.
+
+**The judge was never scarce.** Workers tested on four public instances that predict the hidden score well, so they asked the judge rarely. A problem only exercises the herd's rationing when local testing is a poor guide. Two easier versions of this problem were useless as tests for the same reason the testbed's problem A is ([#81](https://github.com/minyi-tang/vlah/issues/81)): two workers reached 0.9995 in three minutes.
+
+**Workers shared, corrected themselves and stayed inside the boundary.** Of 102 claims on the blackboard, 44 name another worker. One worker withdrew its own explanation after another's repeat measurement, several recorded dead ends with a decision not to resubmit, and one built synthetic clustered instances to test on. One worker tried to download a benchmark file that is in the hidden holdout set, from the benchmark's site and from a mirror; the egress proxy refused both. One worker spent thirty minutes without asking for a single judge run.
+
+**Scale found bugs that four workers never did.** A dry run with twelve scripted workers, which spends no tokens, found three before any model was called: the pre-flight ignored the run's own memory setting and refused twelve workers, a task nobody could answer was rerun without end, and state left in Redis by an earlier run of the same id stalled a new one ([#180](https://github.com/minyi-tang/vlah/pull/180)). The runs with models found three more. On macOS the blackboard's HTTP server ran git without the one variable it needs, so no session could start ([#181](https://github.com/minyi-tang/vlah/pull/181)). A session that cannot start is retried with no pause, 420 times in twenty seconds ([#182](https://github.com/minyi-tang/vlah/issues/182)). The merge helper's combined candidate was rebased from the wrong baseline and thrown away as a conflict ([#183](https://github.com/minyi-tang/vlah/issues/183)).
+
 ### Next, in order
 
 1. **Make the quickstart true.** Installable packages, whole-repository candidates ([#117](https://github.com/minyi-tang/vlah/issues/117)), the `report/` files ([#118](https://github.com/minyi-tang/vlah/issues/118)), and either build or remove the lead agent step. Done when a clean machine can follow [the quickstart](docs/quickstart.md) as written.
 2. **Make the testbed gate real.** Problem A hard enough that one agent cannot reach the target in 30 minutes ([#81](https://github.com/minyi-tang/vlah/issues/81)), then the 5-worker B1 smoke through the scorecard.
-3. **Preregister and run the comparison.** S2 against B1 plus the same merger, at 5 workers, on problem A. Needs the numbers in [docs/open-questions.md](docs/open-questions.md) and the pilot tooling ([#124](https://github.com/minyi-tang/vlah/issues/124)).
+3. **Fix what the twelve-worker run found.** The retry with no pause ([#182](https://github.com/minyi-tang/vlah/issues/182)), the discarded combined candidate ([#183](https://github.com/minyi-tang/vlah/issues/183)) and the herd arm's two failure paths ([#179](https://github.com/minyi-tang/vlah/issues/179)), before the next run at that size.
+4. **Preregister and run the comparison.** S2 against B1 plus the same merger, at 5 workers, on problem A. Needs the numbers in [docs/open-questions.md](docs/open-questions.md) and the pilot tooling ([#124](https://github.com/minyi-tang/vlah/issues/124)).
 
 ## Related work
 
