@@ -29,6 +29,7 @@ GIT_TIMEOUT_SECONDS = 60.0
 TARGET_DIRECTORY = "target"
 BASE_REF = "refs/vlah/base"
 BLACKBOARD_DIRECTORY = "blackboard"
+UNFINISHED_SUFFIX = ".unfinished"
 HERD_DIRECTORY = ".vlah"
 # The only variables a worker inherits from the herd's environment. Everything
 # else, push credentials included, stays out (D68).
@@ -123,16 +124,29 @@ def check_out_target(paths: SandboxPaths, spec: AgentSpec) -> str:
     A sandbox that already exists keeps the agent's work, and its base is the commit
     recorded when it was created, since the agent may have committed on top of it.
     """
-    target = str(paths.target)
     if paths.target.exists():
-        return run_git("-C", target, "rev-parse", BASE_REF).strip()
+        return run_git("-C", str(paths.target), "rev-parse", BASE_REF).strip()
     else:
-        run_git("clone", "-q", "--no-local", spec.target_repository, target)
-        base_commit = resolve_in_clone(target, spec.target_ref)
-        run_git("-C", target, "checkout", "-q", "--detach", base_commit)
-        run_git("-C", target, "update-ref", BASE_REF, base_commit)
-        forget_origin(paths.target)
+        unfinished = unfinished_clone(paths.target)
+        clone = str(unfinished)
+        run_git("clone", "-q", "--no-local", spec.target_repository, clone)
+        base_commit = resolve_in_clone(clone, spec.target_ref)
+        run_git("-C", clone, "checkout", "-q", "--detach", base_commit)
+        run_git("-C", clone, "update-ref", BASE_REF, base_commit)
+        forget_origin(unfinished)
+        unfinished.rename(paths.target)
         return base_commit
+
+
+def unfinished_clone(directory: Path) -> Path:
+    """Where a clone is built before it is renamed to directory, emptied first.
+
+    A driver killed half way through leaves only this path behind, so the next start
+    never mistakes a clone without its base ref for a finished one.
+    """
+    unfinished = directory.with_name(f"{directory.name}{UNFINISHED_SUFFIX}")
+    shutil.rmtree(unfinished, ignore_errors=True)
+    return unfinished
 
 
 def forget_origin(clone: Path) -> None:
@@ -192,15 +206,17 @@ def clone_blackboard(
     if paths.blackboard.exists():
         return
     else:
+        unfinished = unfinished_clone(paths.blackboard)
         run_git(
             "clone",
             "-q",
             "--no-local",
             clone_url,
-            str(paths.blackboard),
+            str(unfinished),
             environment=environment,
         )
-        forget_origin(paths.blackboard)
+        forget_origin(unfinished)
+        unfinished.rename(paths.blackboard)
 
 
 def refresh_blackboard(
