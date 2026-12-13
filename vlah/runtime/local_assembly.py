@@ -803,13 +803,22 @@ class LocalAssembly:
             context, target_repository, target_ref
         )
         blackboard = open_blackboard(run_root.parent, context.run_id, BLACKBOARD_NAME)
+        store = key_value_store(problem.herd_config, context)
         if not blackboard.list_paths("spec.md", None):
-            init_layout(blackboard, self.public_files(context))
+            leftover_keys = store.scan("")
+            if leftover_keys:
+                raise ValueError(
+                    f"the key-value store already holds {len(leftover_keys)} key(s) "
+                    f"under run id {context.run_id}, left by an earlier run with that "
+                    f"id; use another run id, or remove them with vlah stack down "
+                    f"--run {context.run_id}"
+                )
+            else:
+                init_layout(blackboard, self.public_files(context))
         else:
             pass
         evaluation = self.evaluation(context, blackboard, baseline_directory)
         objects = MemoryObjectStore()
-        store = key_value_store(problem.herd_config, context)
         if self.driver_lock_ttl_seconds is not None:
             lock: DriverLock | None = DriverLock(
                 store=store,

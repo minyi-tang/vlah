@@ -39,6 +39,7 @@ from vlah.runtime.local_assembly import (
     worker_harness,
 )
 from vlah.runtime.map_scripts import NOT_RUN_OUTPUT, SandboxedScriptRunner
+from vlah.runtime.stack import Check, RunCommand
 
 pytestmark = pytest.mark.runtime
 
@@ -180,6 +181,26 @@ def test_a_rebuilt_run_keeps_its_store_and_its_calibration(tmp_path: Path) -> No
         second_assembly.close()
 
 
+def test_a_new_run_refuses_keys_an_earlier_run_left_under_its_id(
+    tmp_path: Path,
+) -> None:
+    """Redis on the stack kept the queue and follow-ups of an earlier run with the same
+    id; the new run started on top of them and never ran its own follow-ups (#174)."""
+    root = example_problem(tmp_path)
+    problem = load_problem(root)
+    context = run_context(problem, root / ".herd" / "runs" / "r-1")
+    context.run_root.mkdir(parents=True)
+    key_value_store(problem.herd_config, context).set("followup/6", b"t-00017", None)
+    assembly = LocalAssembly(allow_unenforced_egress=True)
+    try:
+        with pytest.raises(
+            ValueError, match="already holds 1 key.*stack down --run r-1"
+        ):
+            assembly.build(context)
+    finally:
+        assembly.close()
+
+
 def test_herd_yaml_can_keep_the_run_state_in_redis(tmp_path: Path) -> None:
     problem = toy_problem(tmp_path)
     herd_config = problem.herd_config.model_copy(
@@ -230,6 +251,39 @@ def test_run_neither_reuses_a_run_id_nor_resumes_a_missing_run(tmp_path: Path) -
                 runs_root=runs_root,
             )
         )
+
+
+def test_the_stack_preflight_counts_the_memory_herd_yaml_gives_each_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 12-worker run with 1g containers was refused for needing 24 GiB: the
+    pre-flight assumed 2g a worker whatever herd.yaml said."""
+    root = example_problem(tmp_path)
+    herd_path = root / "herd.yaml"
+    config = yaml.safe_load(herd_path.read_text(encoding="utf-8"))
+    config["executor"]["settings"]["resources"] = {"cpus": 1, "memory": "1g"}
+    herd_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    seen: list[tuple[int, str]] = []
+
+    def failing_check(
+        run: RunCommand, *, image: str, worker_count: int, memory_text: str
+    ) -> list[Check]:
+        seen.append((worker_count, memory_text))
+        return [Check(name="docker", passed=False, detail="stopped by the test")]
+
+    monkeypatch.setattr("vlah.runtime.command.check_stack", failing_check)
+    with pytest.raises(ValueError, match="the stack is not ready"):
+        run_problem(
+            RunRequest(
+                problem_root=root,
+                arm="S2",
+                worker_count=12,
+                duration_hours=0.01,
+                runs_root=tmp_path / "runs",
+                stack="docker",
+            )
+        )
+    assert seen == [(12, "1g")]
 
 
 def test_run_refuses_an_unsigned_problem_or_one_without_slots(tmp_path: Path) -> None:

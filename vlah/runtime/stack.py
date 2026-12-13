@@ -19,6 +19,8 @@ from pydantic import JsonValue
 
 COMPOSE_PROJECT = "vlah"
 REDIS_SERVICE = "redis"
+REDIS_CLI = ("exec", "-T", REDIS_SERVICE, "redis-cli")
+REDIS_KEYS_PER_DELETE = 500
 RUN_LABEL = "vlah.run"
 DEFAULT_WORKER_IMAGE = "vlah-worker:dev"
 # How containers reach this machine; Linux needs the host-gateway alias for it.
@@ -173,10 +175,26 @@ def labelled_ids(run: RunCommand, kind: str, run_id: str | None) -> list[str]:
     return run(argv).stdout.split()
 
 
+def remove_run_keys(run: RunCommand, run_id: str) -> int:
+    """Delete one run's keys from the stack's Redis; 0 when Redis is not running."""
+    listed = compose(
+        run,
+        *REDIS_CLI,
+        "--scan",
+        "--pattern",
+        f"{run_id}:*",
+    )
+    keys = listed.stdout.split() if listed.passed else []
+    for start in range(0, len(keys), REDIS_KEYS_PER_DELETE):
+        compose(run, *REDIS_CLI, "del", *keys[start : start + REDIS_KEYS_PER_DELETE])
+    return len(keys)
+
+
 def stack_down(
     run: RunCommand, stream: TextIO, run_id: str | None, remove_volumes: bool
 ) -> int:
-    """Stop the services (unless one run is named) and remove what runs left behind."""
+    """Stop the services (unless one run is named) and remove what runs left behind:
+    containers and networks, and for a named run its keys in Redis too."""
     exit_code = 0
     if run_id is None:
         result = compose(run, "down", *(("--volumes",) if remove_volumes else ()))
@@ -202,6 +220,11 @@ def stack_down(
         f"removed {len(containers)} container(s) and {len(networks)} network(s) of {scope}",
         file=stream,
     )
+    if run_id is not None:
+        key_count = remove_run_keys(run, run_id)
+        print(f"removed {key_count} Redis key(s) of run {run_id}", file=stream)
+    else:
+        pass
     return exit_code
 
 
@@ -259,7 +282,7 @@ def check_stack(
             ),
         )
     )
-    ping = compose(run, "exec", "-T", REDIS_SERVICE, "redis-cli", "ping")
+    ping = compose(run, *REDIS_CLI, "ping")
     checks.append(
         Check(
             name="redis",
