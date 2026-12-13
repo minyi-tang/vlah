@@ -26,6 +26,8 @@ from tests.fixtures.tools import free_port
 from vlah.adapters.executor.local.traces import RESTART_HINT, STUB_TAG
 from vlah.adapters.executor.local.workspace import (
     GitCommandError,
+    check_out_target,
+    clone_blackboard,
     sandbox_paths,
     worker_environment,
 )
@@ -123,6 +125,31 @@ def test_files_touched_counts_edits_commits_and_new_files(tmp_path: Path) -> Non
             ("README.md", "committed.py", "new.txt"),
             Params().heartbeat_interval_seconds,
         )
+
+
+def test_a_checkout_that_stopped_half_way_is_made_again(tmp_path: Path) -> None:
+    """A driver killed while it set up a worker's target left a clone with no base
+    ref; every later start of that task read the missing ref and failed."""
+    with running_executor(tmp_path, FakeClock()) as harness:
+        spec = harness.spec(QUICK_PROGRAM)
+        paths = sandbox_paths(tmp_path / "half-made")
+        paths.root.mkdir()
+        with pytest.raises(GitCommandError):
+            check_out_target(
+                paths, spec.model_copy(update={"target_ref": "no-such-ref"})
+            )
+        assert not paths.target.exists()
+        leftover = paths.blackboard.with_name("blackboard.unfinished")
+        leftover.mkdir()
+        (leftover / "half-written").write_text("x")
+        base_commit = check_out_target(paths, spec)
+        clone_blackboard(paths, spec.blackboard_clone_url)
+        assert base_commit == git(harness.target, "rev-parse", "main").strip()
+        assert check_out_target(paths, spec) == base_commit
+        assert sorted(entry.name for entry in paths.root.iterdir()) == [
+            "blackboard",
+            "target",
+        ]
 
 
 def test_the_blackboard_clone_has_no_remote_and_is_refreshed(tmp_path: Path) -> None:
