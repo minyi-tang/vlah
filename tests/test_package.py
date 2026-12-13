@@ -24,9 +24,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMAND_TIMEOUT_SECONDS = 180
 PUBLIC_RESOURCES = (
     "vlah/py.typed",
-    "vlah/prompts/worker/goal.md",
-    "vlah/prompts/worker/rules.md",
+    "vlah/prompts/boundaries.md",
+    "vlah/prompts/cards/herd.md",
+    "vlah/prompts/cards/shell.md",
+    "vlah/prompts/worker/mission.md",
     "vlah/prompts/worker/suggestions.md",
+    "vlah/prompts/worker/workspace.md",
     "vlah/core/router/rules.default.yaml",
 )
 PRIVATE_SENTINEL = b"vlah-packaging-private-material-must-not-ship"
@@ -78,7 +81,8 @@ task = Task(
 prompt = render_worker_prompt("worker-01", task)
 assert "Your goal: Exercise packaged prompts" in prompt
 assert "worker-01" in prompt
-assert "# Rules the herd enforces" in prompt
+assert "# Boundaries" in prompt
+assert "# Tools: herd" in prompt
 assert "# Suggestions" in prompt
 print(vlah.__version__)
 """
