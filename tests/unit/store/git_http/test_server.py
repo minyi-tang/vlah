@@ -12,6 +12,7 @@ from vlah.adapters.store.git_http.server import (
     GitHttpService,
     ServedGitHttp,
     clone_environment,
+    git_upload_pack,
 )
 from vlah.arms.config import PRESETS
 from vlah.core.blackboard.blackboard import MirrorBlackboard, StoreBlackboard
@@ -95,6 +96,39 @@ def test_a_worker_clones_and_fetches_its_own_view_with_its_token(
     assert (clone / "2" / "approaches" / "a-01.md").read_text() == "go\n"
     again = served.service.register_view(RUN_ID, WORKER_ONE, repository_of(blackboard))
     assert again.token == access.token, "a restarted session keeps its token"
+
+
+def test_git_gets_the_developer_directory_and_nothing_else_of_the_herds_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a Mac whose selected Xcode had an unaccepted licence, the launcher at
+    /usr/bin/git refused to run: the server dropped DEVELOPER_DIR, which the operator
+    had set to a working toolchain, so every worker's clone failed with a 500."""
+    seen: list[dict[str, str]] = []
+
+    def record(
+        arguments: list[str],
+        *,
+        input: bytes,
+        capture_output: bool,
+        timeout: float,
+        check: bool,
+        env: dict[str, str],
+    ) -> subprocess.CompletedProcess[bytes]:
+        seen.append(env)
+        return subprocess.CompletedProcess(arguments, 0, stdout=b"refs", stderr=b"")
+
+    monkeypatch.setenv("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
+    monkeypatch.setenv("VLAH_PUSH_TOKEN", "s3cret")
+    monkeypatch.setattr(subprocess, "run", record)
+    assert git_upload_pack(tmp_path, None, "version=2") == b"refs"
+    assert seen == [
+        {
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            "DEVELOPER_DIR": "/Library/Developer/CommandLineTools",
+            "GIT_PROTOCOL": "version=2",
+        }
+    ]
 
 
 def test_no_token_wrong_token_and_push_are_refused(
