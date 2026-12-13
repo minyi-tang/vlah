@@ -12,9 +12,12 @@ from packaging.specifiers import SpecifierSet
 COMMAND_TIMEOUT_SECONDS = 180
 VLAH_PUBLIC_RESOURCES = (
     "vlah/py.typed",
-    "vlah/prompts/worker/goal.md",
-    "vlah/prompts/worker/rules.md",
+    "vlah/prompts/boundaries.md",
+    "vlah/prompts/cards/herd.md",
+    "vlah/prompts/cards/shell.md",
+    "vlah/prompts/worker/mission.md",
     "vlah/prompts/worker/suggestions.md",
+    "vlah/prompts/worker/workspace.md",
     "vlah/core/router/rules.default.yaml",
 )
 VLAH_PRIVATE_SENTINEL = b"vlah-packaging-private-material-must-not-ship"

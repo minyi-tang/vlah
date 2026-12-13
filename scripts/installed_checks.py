@@ -43,7 +43,8 @@ task = Task(
 prompt = render_worker_prompt("worker-01", task)
 assert "Your goal: Exercise packaged prompts" in prompt
 assert "worker-01" in prompt
-assert "# Rules the herd enforces" in prompt
+assert "# Boundaries" in prompt
+assert "# Tools: herd" in prompt
 assert "# Suggestions" in prompt
 print(vlah.__version__)
 """
