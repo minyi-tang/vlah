@@ -48,6 +48,10 @@ DEFAULT_IDLE_SECONDS = 30.0
 DEFAULT_WRAP_UP_SECONDS = 600.0
 MAX_CONTEXT_RESTARTS = 5
 NO_CLAIM_REASON = "the session ended without a claim (D4)"
+# A task whose sessions keep ending without a claim is closed after this many, with
+# the executor's stub dead end as its record (D77); without a limit one task that no
+# worker can answer is handed out again for the rest of the run.
+MAX_UNCLAIMED_ENDS = 3
 STOPPING_REASON = "the run is stopping"
 
 
@@ -89,6 +93,20 @@ class InterruptInbox:
                 return None
 
 
+@dataclass(kw_only=True)
+class UnclaimedEnds:
+    """How many sessions of each task ended without a claim, across every worker."""
+
+    counts: dict[str, int] = field(default_factory=dict[str, int])
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def record(self, task_id: str) -> int:
+        """Count one more such end of the task; returns the task's total."""
+        with self.lock:
+            self.counts[task_id] = self.counts.get(task_id, 0) + 1
+            return self.counts[task_id]
+
+
 @dataclass(frozen=True, kw_only=True)
 class WorkerDeps:
     task_queue: TaskQueue
@@ -106,6 +124,8 @@ class WorkerDeps:
     wrap_up_seconds: float = DEFAULT_WRAP_UP_SECONDS
     # None builds the arm's start pack (D58); the compose pool supplies its own (D74).
     start_packs: StartPackBuilder | None = None
+    # One per run, shared by its workers: a task moves between them when requeued.
+    unclaimed_ends: UnclaimedEnds = field(default_factory=UnclaimedEnds)
 
 
 @dataclass(kw_only=True)
@@ -374,7 +394,8 @@ def move_lease(run: TaskRun, deps: WorkerDeps) -> None:
 
 
 def finish_task(run: TaskRun, deps: WorkerDeps) -> None:
-    """Release the lease, then complete the task if it has a claim (D4) or requeue it.
+    """Release the lease, then complete the task if it has a claim (D4) or requeue it;
+    a task that has ended MAX_UNCLAIMED_ENDS sessions without one is closed instead.
 
     The lease goes first: the queue refuses to requeue a task an agent still holds,
     so that no task ever has two leases.
@@ -382,6 +403,12 @@ def finish_task(run: TaskRun, deps: WorkerDeps) -> None:
     has_claim = bool(deps.tool_server.claims_written(run.agent, run.task.id))
     deps.leases.release(run.agent)
     if has_claim:
+        deps.task_queue.complete(run.task.id, run.agent)
+    elif deps.unclaimed_ends.record(run.task.id) >= MAX_UNCLAIMED_ENDS:
+        logger.error(
+            f"closing {run.task.id}: {MAX_UNCLAIMED_ENDS} of its sessions ended "
+            "without a claim; the stub dead end is its record"
+        )
         deps.task_queue.complete(run.task.id, run.agent)
     else:
         deps.task_queue.requeue(run.task.id, NO_CLAIM_REASON)

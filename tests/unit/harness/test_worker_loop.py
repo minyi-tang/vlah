@@ -22,7 +22,13 @@ from vlah.arms.config import PRESETS
 from vlah.core.types.ids import ActorId
 from vlah.core.types.interrupts import Interrupt
 from vlah.core.types.tasks import Task
-from vlah.core.worker.loop import NO_CLAIM_REASON, STOPPING_REASON, run_task, run_worker
+from vlah.core.worker.loop import (
+    MAX_UNCLAIMED_ENDS,
+    NO_CLAIM_REASON,
+    STOPPING_REASON,
+    run_task,
+    run_worker,
+)
 
 pytestmark = pytest.mark.harness
 
@@ -236,6 +242,22 @@ def test_a_quick_wrap_up_still_gets_its_restart(tmp_path: Path) -> None:
     run_task(WORKER, TASK, worker.deps, cursor=0)
     assert len(sessions) == 2, "exactly one restart"
     assert "Lead: unfinished" in sessions[1].start_pack.files["CONTEXT.md"]
+    assert worker.task_queue.completed == [TASK.id]
+
+
+def test_a_task_no_session_answers_is_closed_after_a_few_tries(tmp_path: Path) -> None:
+    """With 12 workers, ten follow-up tasks that no worker could answer were each run
+    about 45 times in six minutes: every end without a claim put the task back."""
+
+    def silent(session: ScriptedSession) -> Iterator[float]:
+        yield 10.0
+
+    worker = make_worker_harness(tmp_path, PRESETS["S2"], {"silent": silent}, "silent")
+    for _ in range(MAX_UNCLAIMED_ENDS):
+        run_task(WORKER, TASK, worker.deps, cursor=0)
+    assert worker.task_queue.requeued == [(TASK.id, NO_CLAIM_REASON)] * (
+        MAX_UNCLAIMED_ENDS - 1
+    )
     assert worker.task_queue.completed == [TASK.id]
 
 

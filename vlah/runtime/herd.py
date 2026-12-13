@@ -52,7 +52,7 @@ from vlah.core.types.events import Event, RemeasureReady, ResultReady, event_fro
 from vlah.core.types.ids import ActorId
 from vlah.core.types.sources import SourceDecl
 from vlah.core.types.tasks import Task
-from vlah.core.worker.loop import InterruptInbox, WorkerDeps, run_worker
+from vlah.core.worker.loop import InterruptInbox, UnclaimedEnds, WorkerDeps, run_worker
 from vlah.core.worker.start_pack import ContextSources
 from vlah.ports.harness import Workspace
 from vlah.runtime.api import ArmRunRequest, Report, RunStatus
@@ -384,6 +384,7 @@ class LocalHerd:
         leases: Leases,
         inbox: InterruptInbox,
         stop_signal: threading.Event,
+        unclaimed_ends: UnclaimedEnds,
         is_compose: bool,
     ) -> WorkerDeps:
         context = self.context
@@ -415,6 +416,7 @@ class LocalHerd:
                 params=context.params,
             ),
             inbox=inbox,
+            unclaimed_ends=unclaimed_ends,
             workspace=Workspace(
                 target_repository=components.target_repository,
                 target_ref=components.target_ref,
@@ -459,11 +461,18 @@ class LocalHerd:
         leases = LedgerLeases(leases=components.leases, ledger=ledger)
         inbox = InterruptInbox()
         stop_signal = threading.Event()
+        unclaimed_ends = UnclaimedEnds()
         slots = tuple(
             WorkerSlot(
                 agent=agent,
                 deps=self.worker_deps(
-                    agent, components, leases, inbox, stop_signal, is_compose
+                    agent,
+                    components,
+                    leases,
+                    inbox,
+                    stop_signal,
+                    unclaimed_ends,
+                    is_compose,
                 ),
                 is_compose=is_compose,
             )
