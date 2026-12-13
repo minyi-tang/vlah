@@ -139,25 +139,31 @@ The record of every run, with the numbers behind these claims and everything tha
 
 ## Status
 
-**VLAH is alpha.** Real runs finish and produce a result that can be checked independently. It is not beta: interfaces still change, a stranger cannot yet follow the quickstart to the end, and the experiment the project exists for has not been run.
+**VLAH is alpha.** Real runs finish and produce a result that can be checked independently. It leaves alpha when three things are true:
+
+1. A stranger can follow [the quickstart](docs/quickstart.md) to the end on a clean machine ([#169](https://github.com/minyi-tang/vlah/issues/169)).
+2. The comparison the project exists for has been preregistered and run ([#190](https://github.com/minyi-tang/vlah/issues/190)).
+3. The interfaces a user depends on are named, and they no longer change without notice ([#191](https://github.com/minyi-tang/vlah/issues/191)).
 
 | Works today | Not yet |
 | --- | --- |
-| The whole loop: blackboard, eval service with quota and duplicate checks, merge queue, Integrator, router, budget and stop rules | The lead agent (`vlah chat`) and answering questions from the CLI (`vlah answer`) |
+| The whole loop: blackboard, eval service with quota and duplicate checks, merge queue, Integrator, router, budget and stop rules | Answering questions from the CLI (`vlah answer`, [#186](https://github.com/minyi-tang/vlah/issues/186)), and the lead agent (`vlah chat`), which waits until after the comparison |
 | Workers as Claude Code or GitHub Copilot CLI sessions | Candidates as changes to a whole repository ([#117](https://github.com/minyi-tang/vlah/issues/117)) |
-| Workers as local processes, Docker containers, or Kubernetes pods on kind | A run with LLM workers on kind, and anything across several machines |
+| Workers as local processes, Docker containers, or Kubernetes pods on kind | A run with LLM workers on kind ([#132](https://github.com/minyi-tang/vlah/issues/132)), and anything across several machines |
 | Any command as a judge, with development, audit and holdout sets | The `report/` files: combined patch, attribution, merge log ([#118](https://github.com/minyi-tang/vlah/issues/118)) |
-| Watching and steering a run: `status`, `events`, `search`, `report`, `inbox`, `stop`, and `run --resume` | The Python SDK's public names ([docs/sdk.md](docs/sdk.md) describes the plan) |
-| A local stack with Redis, the blackboard over HTTP and an egress proxy: `vlah stack` | Packages on PyPI; both install from local wheels today |
-| The testbed: two synthetic problems, a slow judge, an automatic scorecard, and the herd as one of its arms | The comparison itself, and its preregistration tooling ([#124](https://github.com/minyi-tang/vlah/issues/124)) |
+| Watching and steering a run: `status`, `events`, `search`, `report`, `inbox`, `stop`, and `run --resume` | The Python SDK's public names ([docs/sdk.md](docs/sdk.md) describes the plan, [#191](https://github.com/minyi-tang/vlah/issues/191)) |
+| A local stack with Redis, the blackboard over HTTP and an egress proxy: `vlah stack` | Packages on PyPI ([#187](https://github.com/minyi-tang/vlah/issues/187)); both install from local wheels today |
+| The testbed: two synthetic problems, a slow judge, an automatic scorecard, and the herd as one of its arms | The comparison itself ([#190](https://github.com/minyi-tang/vlah/issues/190)), and its preregistration tooling ([#124](https://github.com/minyi-tang/vlah/issues/124)) |
 | Twelve workers in containers for thirty minutes | Ray, S3 and Slack adapters |
 
 Known problems, all open:
 
 - **A session that cannot start is retried with no pause** ([#182](https://github.com/minyi-tang/vlah/issues/182)).
 - **A combined candidate can be discarded as a conflict** when it was built on the newest baseline ([#183](https://github.com/minyi-tang/vlah/issues/183)).
-- **The spot check is too strict for a model-graded judge.** It can revert a good merge, because its threshold understates how much a gain differs between two sets of items.
-- **A run does not stop when it reaches its target.** It raises a question for you and keeps going until its time or judge limit. This is the design, and an unattended run pays for the whole limit.
+- **The spot check is too strict for a model-graded judge** ([#188](https://github.com/minyi-tang/vlah/issues/188)). It can revert a good merge, because its threshold understates how much a gain differs between two sets of items.
+- **A run does not stop when it reaches its target.** It raises a question for you and keeps going until its time or judge limit, and nothing can answer that question yet ([#186](https://github.com/minyi-tang/vlah/issues/186)). This is the design, and an unattended run pays for the whole limit.
+- **A crash at the wrong moment can leave a run that cannot be resumed** ([#171](https://github.com/minyi-tang/vlah/issues/171)), or lose one of the Integrator's follow-up tasks for good ([#173](https://github.com/minyi-tang/vlah/issues/173)). After a resume on the stack, a worker's first session can stall for thirty seconds ([#172](https://github.com/minyi-tang/vlah/issues/172)).
+- **Evidence kept in the object store cannot be read back in a real run** ([#167](https://github.com/minyi-tang/vlah/issues/167)).
 - **The herd's testbed arm has two unsafe failure paths** ([#179](https://github.com/minyi-tang/vlah/issues/179)): a run that fails before its final step is scored as the untouched baseline, and a stop signal skips the closeout.
 - **Outside containers, isolation has gaps.** The driver runs git in clones a worker can write ([#177](https://github.com/minyi-tang/vlah/issues/177)). Use the Docker stack for anything you don't fully trust.
 - **The testbed's first problem is too easy to serve as the gate** ([#81](https://github.com/minyi-tang/vlah/issues/81)): one agent captures most of it in thirty minutes.
@@ -166,10 +172,27 @@ The test suite has 931 tests. Every push runs lint, types, the tests, the testbe
 
 ### Roadmap
 
-1. **Make the quickstart true.** Whole-repository candidates, the `report/` files, and either build or remove the lead agent step. Done when a clean machine can follow [the quickstart](docs/quickstart.md) as written ([#169](https://github.com/minyi-tang/vlah/issues/169)).
-2. **Make the testbed gate real.** A problem hard enough that one agent cannot reach the target in thirty minutes ([#81](https://github.com/minyi-tang/vlah/issues/81)).
-3. **Fix the known problems above** before the next run at twelve workers.
-4. **Preregister and run the comparison.** Sharing against isolation with the same merger, five workers each, on the testbed.
+Leaving alpha takes four tracks. The first two can run side by side, and the comparison is the longest.
+
+**Usable by a stranger** ([#169](https://github.com/minyi-tang/vlah/issues/169))
+
+1. Candidates as changes to a whole repository ([#117](https://github.com/minyi-tang/vlah/issues/117)), then the `report/` files ([#118](https://github.com/minyi-tang/vlah/issues/118)).
+2. The quickstart as written: `vlah answer` ([#186](https://github.com/minyi-tang/vlah/issues/186)), the charter step without the lead agent, and a CI job that runs the page's commands with scripted workers.
+3. The first release to PyPI ([#187](https://github.com/minyi-tang/vlah/issues/187)).
+
+**The comparison** ([#190](https://github.com/minyi-tang/vlah/issues/190) tracks every step)
+
+1. A testbed problem that one agent cannot solve in thirty minutes ([#81](https://github.com/minyi-tang/vlah/issues/81)), and a herd arm that cannot turn a good run into a baseline score ([#179](https://github.com/minyi-tang/vlah/issues/179), [#183](https://github.com/minyi-tang/vlah/issues/183)).
+2. A review of how isolated the control arm's workers are ([#89](https://github.com/minyi-tang/vlah/issues/89)), because a leak would bias the result.
+3. Five isolated workers through the scorecard, and a check that the problem still leaves a gap to measure at the planned run length ([#189](https://github.com/minyi-tang/vlah/issues/189)).
+4. The pilot and preregistration tooling ([#124](https://github.com/minyi-tang/vlah/issues/124)), the pilot, and the signed preregistration.
+5. The runs: sharing against isolation with the same merger, five workers each, three to six batches.
+
+**Safe to leave running.** Fix the known problems above before the next run at twelve workers.
+
+**Stable interfaces.** Say which interfaces are promised, and how a breaking change is announced ([#191](https://github.com/minyi-tang/vlah/issues/191)).
+
+One open issue is not placed on this path yet: the same problem on local processes, Docker and kind ([#132](https://github.com/minyi-tang/vlah/issues/132)).
 
 The full plan with issue numbers is the roadmap issue, [#3](https://github.com/minyi-tang/vlah/issues/3). The decisions that set the experiment's numbers are in [docs/open-questions.md](docs/open-questions.md).
 
