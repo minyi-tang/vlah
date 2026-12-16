@@ -18,6 +18,7 @@ export interface Recording {
   nodes: readonly TraceNode[]; edges: readonly TraceEdge[];
   events: readonly TraceEvent[]; sessions: readonly TraceSession[];
   run_states?: readonly { at: number; status: JsonObject }[];
+  status_files?: readonly { at: number; status: JsonObject }[];
   report?: JsonObject | null; report_at?: number | null; report_error?: string | null;
 }
 export type Selection = { kind: "worker"; id: string } | { kind: "node"; id: string } | { kind: "event"; id: string } | null;
@@ -73,6 +74,30 @@ export function visible_graph(recording: Recording, at_seconds: number): { nodes
   const nodes = recording.nodes.filter((node) => node.at <= at_seconds);
   const identities = new Set(nodes.map((node) => node.id));
   return { nodes, edges: recording.edges.filter((edge) => edge.at <= at_seconds && identities.has(edge.source) && identities.has(edge.target)) };
+}
+
+export interface StatusSummary { phase: string; stop_reason: string | null; baseline_score: number | null; judge_runs_used: number; judge_run_cap: number | null; tasks_waiting: number }
+
+// The status file is vlah's own format (docs/status-file.md); a field this page does not find reads as absent, never as zero.
+export function status_summary(recording: Recording, at_seconds: number): StatusSummary | null {
+  const status = recording.status_files?.findLast((state) => state.at <= at_seconds)?.status;
+  if (!status) {
+    return null;
+  } else {
+    const part = (name: string): JsonObject => { const value = status[name]; return is_object(value) ? value as JsonObject : {}; };
+    const count = (value: JsonValue | undefined): number | null => typeof value === "number" ? value : null;
+    const judge = part("judge");
+    const caps = Array.isArray(judge.sources) ? judge.sources.map((source) => is_object(source) ? count((source as JsonObject).run_cap) : null) : [];
+    const queues = part("queues");
+    return {
+      phase: typeof status.phase === "string" ? status.phase : "unknown",
+      stop_reason: typeof status.stop_reason === "string" ? status.stop_reason : null,
+      baseline_score: count(part("baseline").score),
+      judge_runs_used: count(judge.runs_used) ?? 0,
+      judge_run_cap: caps.length > 0 && caps.every((cap) => cap !== null) ? caps.reduce<number>((sum, cap) => sum + (cap ?? 0), 0) : null,
+      tasks_waiting: (count(queues.arm_waiting) ?? 0) + (count(queues.compose_waiting) ?? 0),
+    };
+  }
 }
 
 export function event_target(recording: Recording, event: TraceEvent): string | null {
@@ -149,7 +174,8 @@ export function validate_recording(value: unknown): asserts value is Recording {
         continue;
       }
     }
-    if (value.run_states !== undefined && (!Array.isArray(value.run_states) || !value.run_states.every((state: unknown) => is_object(state) && finite_time(state.at) && is_object(state.status) && is_json(state.status)))) {
+    const snapshots = (states: unknown): boolean => states === undefined || (Array.isArray(states) && states.every((state: unknown) => is_object(state) && finite_time(state.at) && is_object(state.status) && is_json(state.status)));
+    if (!snapshots(value.run_states) || !snapshots(value.status_files)) {
       throw new Error("Recorded run states are invalid.");
     } else if (value.report !== undefined && value.report !== null && (!is_object(value.report) || !is_json(value.report))) {
       throw new Error("The recorded report is invalid.");

@@ -4,10 +4,10 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ui.replay_recording import TraceRecorder
 from vlah.core.types.ids import ActorId
 from vlah.core.types.interrupts import Interrupt
 from vlah.core.types.tasks import Task
+from vlah.observatory.recording import TraceRecorder
 from vlah.ports.executor import (
     AgentSpec,
     Executor,

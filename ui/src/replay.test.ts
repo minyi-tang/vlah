@@ -58,7 +58,8 @@ test("failed integration retains its artifact and creates recorded follow-up wor
   assert.ok(failures.length > 0);
   for (const failure of failures) {
     const node = node_by_id(recording, failure.target);
-    assert.equal(state_at(node, recording.duration_seconds), "integration failed");
+    // The state names the Integrator's reason, such as "integration failed: below_1se".
+    assert.match(state_at(node, recording.duration_seconds), /^integration failed: \S/);
     assert.ok(visible_graph(recording, recording.duration_seconds).nodes.includes(node));
     assert.ok(recording.edges.some((edge) => edge.source === node.id && edge.relation === "task reference"));
   }

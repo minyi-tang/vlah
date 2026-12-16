@@ -6,7 +6,6 @@ from typing import get_args
 from pydantic import JsonValue
 
 from tests.fixtures.herd import make_store_blackboard
-from ui.replay_recording import TraceRecorder
 from vlah.adapters.memory.model import MemoryModel
 from vlah.adapters.memory.store import MemoryVectorIndex
 from vlah.core.blackboard.api import MergedCommit
@@ -15,6 +14,7 @@ from vlah.core.types.clock import FakeClock
 from vlah.core.types.events import PAYLOAD_MODELS, Event, EventType, event_to_json
 from vlah.core.types.ids import ActorId, format_event_local_id
 from vlah.core.types.params import Params
+from vlah.observatory.recording import TraceRecorder
 
 
 def test_every_canonical_event_is_preserved_and_duplicate_delivery_is_idempotent() -> (

@@ -206,6 +206,8 @@ uv run vlah status cache-hit                          # watch it
 uv run vlah report cache-hit                          # read the result
 ```
 
+From a source checkout, `vlah run` also records the run and serves a live page of it, the [observatory](ui/README.md#watch-a-real-run): run `npm --prefix ui ci` once, and the page opens when the run starts. `vlah ui cache-hit` shows a run again later, and `--no-ui` turns it off.
+
 The [quickstart](docs/quickstart.md) walks through each step and marks the ones that are not built yet. Before a real run, do a dry run at the size you plan with the scripted harness (`harness: {kind: scripted}` in `herd.yaml`): it spends no tokens, and it has found most of our setup problems.
 
 ### Fit it to your stack

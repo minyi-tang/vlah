@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createServer } from "vite";
@@ -9,6 +11,12 @@ import { RECORDING } from "./src/recording.ts";
 const root = fileURLToPath(new URL(".", import.meta.url));
 const server = await createServer({ root, configFile: `${root}/vite.config.ts`, server: { host: "127.0.0.1", port: 0, hmr: false } });
 await server.listen();
+// vlah run starts the server on one run's recording: vite.config.ts reads VLAH_RECORDING when it loads.
+const run_file = join(await mkdtemp(join(tmpdir(), "vlah-ui-run-")), "recording.json");
+process.env.VLAH_RECORDING = run_file;
+const run_server = await createServer({ root, configFile: `${root}/vite.config.ts`, server: { host: "127.0.0.1", port: 0, hmr: false } });
+delete process.env.VLAH_RECORDING;
+await run_server.listen();
 const address = server.httpServer.address();
 const url = `http://127.0.0.1:${address.port}`;
 const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
@@ -148,9 +156,29 @@ try {
   await narrow.waitForTimeout(100);
   assert.ok(Number(await narrow.locator(".causal-plane").getAttribute("data-camera-scale")) > prior_scale * 1.5);
   checks.push("Narrow screens, keyboard tabs, reduced motion and real two-touch pinch remain usable");
+  const live = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  live.setDefaultTimeout(7000);
+  live.on("pageerror", error => errors.push(error.message));
+  await live.goto(`http://127.0.0.1:${run_server.httpServer.address().port}`, { waitUntil: "domcontentloaded" });
+  await live.getByRole("status").waitFor();
+  assert.match(await live.getByRole("status").innerText(), /Waiting for the run/);
+  assert.equal(await live.locator("[data-worker-id]").count(), 0);
+  await writeFile(run_file, JSON.stringify({ ...partial_recording(20), name: "the followed run" }));
+  await live.getByRole("heading", { name: "the followed run" }).waitFor();
+  assert.match(await live.locator(".replay-source").innerText(), /FOLLOWING/);
+  assert.equal(await live.locator("[data-worker-id]").count(), 101);
+  assert.equal(RECORDING.run_states.at(-1).status.is_running, false);
+  await writeFile(run_file, JSON.stringify({ ...RECORDING, name: "the followed run" }));
+  await live.waitForFunction(() => document.querySelector(".replay-source").textContent.includes("RUN FINISHED"));
+  await run_server.close();
+  await live.waitForTimeout(4500);
+  assert.equal(await live.getByRole("alert").count(), 0);
+  checks.push("A server started on a run's recording waits for it, follows it without showing the bundled run, and stops asking once the run has finished");
+
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks, console_errors: errors }, null, 2));
 } finally {
   await browser.close();
   await server.close();
+  await run_server.close();
 }

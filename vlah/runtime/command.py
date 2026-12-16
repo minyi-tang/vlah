@@ -9,6 +9,11 @@ closes out, so everything learned so far is kept.
 A new run writes runs/<run id>/run.json first: its arm, worker count, seed, length
 and start time. vlah run --resume <run id> reads it back and continues a stopped or
 crashed run with the same settings until its original deadline.
+
+With ui_directory the run is recorded to runs/<run id>/recording.json and the
+observatory page in that folder is served on it for as long as the run lasts
+(vlah.observatory). A page that cannot be served is reported in one line; the run
+goes on and still records.
 """
 
 import json
@@ -24,6 +29,13 @@ from vlah.arms.config import ArmName
 from vlah.core.problem.loader import load_problem
 from vlah.core.types.base import FrozenModel
 from vlah.core.types.clock import Clock, SystemClock
+from vlah.observatory.dev_server import (
+    DEV_SERVER_LOG_FILE_NAME,
+    RECORDING_FILE_NAME,
+    DevServer,
+    start_dev_server,
+)
+from vlah.observatory.live import RecordedRun, RecordingAssembly, start_recorded
 from vlah.runtime.api import Report
 from vlah.runtime.herd import HerdRun, build_herd
 from vlah.runtime.local_assembly import LocalAssembly, container_resources, setting_text
@@ -44,6 +56,8 @@ STATUS_EVERY_SECONDS = 30.0
 DRIVER_LOCK_TTL_SECONDS = 4 * STATUS_EVERY_SECONDS
 SECONDS_PER_HOUR = 3600.0
 SUPERVISOR_POLL_SECONDS = 5.0
+# The page reads the recording every 2 s; it gets the finished run before its server stops.
+LAST_PAGE_READ_SECONDS = 3.0
 RUN_RECORD_FILE_NAME = "run.json"
 
 
@@ -63,6 +77,10 @@ class RunRequest:
     is_resume: bool = False
     # "docker": the stack (#129): containers, Redis, the blackboard over HTTP.
     stack: Stack | None = None
+    # The observatory page's source folder: record the run and serve the page on
+    # it (vlah.observatory). None runs without either.
+    ui_directory: Path | None = None
+    should_open_browser: bool = False
 
 
 class RunRecord(FrozenModel):
@@ -148,7 +166,9 @@ def write_report(report: Report, path: Path) -> None:
     )
 
 
-def wait_for(run: HerdRun, stream: TextIO, assembly: LocalAssembly) -> None:
+def wait_for(
+    run: HerdRun | RecordedRun, stream: TextIO, assembly: LocalAssembly
+) -> None:
     """Block until the run stops on its own, renewing the driver lock; Ctrl-C stops it cleanly."""
     try:
         while not run.wait(STATUS_EVERY_SECONDS):
@@ -165,6 +185,42 @@ def wait_for(run: HerdRun, stream: TextIO, assembly: LocalAssembly) -> None:
             f"[{run.context.run_id}] stopping: closing out the Integrator", file=stream
         )
         run.stop()
+
+
+def start_ui(
+    run_root: Path,
+    ui_directory: Path,
+    is_resume: bool,
+    should_open_browser: bool,
+    stream: TextIO,
+) -> DevServer | None:
+    """The page on the run's recording; a page that cannot start never stops the run.
+
+    A resumed run starts a new recording, so the earlier process's one is kept
+    under another name first.
+    """
+    recording_path = run_root / RECORDING_FILE_NAME
+    if is_resume and recording_path.is_file():
+        earlier = recording_path.with_name(
+            f"recording-{time.strftime('%Y%m%d-%H%M%S')}.json"
+        )
+        recording_path.replace(earlier)
+    else:
+        pass
+    try:
+        server = start_dev_server(
+            recording_path, run_root / DEV_SERVER_LOG_FILE_NAME, ui_directory
+        )
+    except (OSError, RuntimeError) as error:
+        print(
+            f"[{run_root.name}] no dev UI: {error}. The run still records to "
+            f"{recording_path}; --no-ui turns both off.",
+            file=stream,
+        )
+        return None
+    print(f"[{run_root.name}] ", end="", file=stream)
+    server.announce(stream, should_open_browser)
+    return server
 
 
 def run_problem(request: RunRequest, stream: TextIO = sys.stdout) -> Report:
@@ -212,7 +268,7 @@ def run_problem(request: RunRequest, stream: TextIO = sys.stdout) -> Report:
     herd = build_herd(
         problem,
         record.arm,
-        assembly,
+        RecordingAssembly(assembly) if request.ui_directory is not None else assembly,
         run_id,
         root=runs_root,
         worker_count=record.worker_count,
@@ -232,12 +288,45 @@ def run_problem(request: RunRequest, stream: TextIO = sys.stdout) -> Report:
         f"{hours_left / SECONDS_PER_HOUR:.2f} h left under {runs_root / run_id}",
         file=stream,
     )
-    run = herd.start()
+    run_root = runs_root / run_id
+    ui_server = (
+        start_ui(
+            run_root,
+            request.ui_directory,
+            request.is_resume,
+            request.should_open_browser,
+            stream,
+        )
+        if request.ui_directory is not None
+        else None
+    )
     try:
-        wait_for(run, stream, assembly)
-        report = run.report()
+        run = (
+            start_recorded(herd, run_root / RECORDING_FILE_NAME)
+            if request.ui_directory is not None
+            else herd.start()
+        )
+        try:
+            wait_for(run, stream, assembly)
+            report = run.report()
+        finally:
+            assembly.close()
+        if ui_server is not None:
+            time.sleep(LAST_PAGE_READ_SECONDS)
+        else:
+            pass
     finally:
-        assembly.close()
-    write_report(report, runs_root / run_id / "report.json")
+        if ui_server is not None:
+            ui_server.close()
+        else:
+            pass
+    write_report(report, run_root / "report.json")
     print(report_summary(report), file=stream)
+    if request.ui_directory is not None:
+        print(
+            f"replay it in the dev UI: vlah ui {problem.root} --run-id {run_id}",
+            file=stream,
+        )
+    else:
+        pass
     return report
