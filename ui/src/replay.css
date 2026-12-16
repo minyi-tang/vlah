@@ -117,6 +117,11 @@
 .trace-provenance code { font-size: 8px; white-space: normal; overflow-wrap: anywhere; }
 .replay-error { background: #32202c; border: 1px solid #ca8d8d66; border-radius: 5px; padding: 10px 14px; font-size: 11px; color: #f1cbd1; display: flex; align-items: center; gap: 15px; }
 .replay-error button { margin-left: auto; display: flex; color: #e9c4cc; }
+.replay-waiting { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; text-align: center; }
+.replay-waiting h1 { font: 400 20px "Avenir Next", sans-serif; letter-spacing: -.4px; margin: 0; }
+.replay-waiting p { font-size: 12px; line-height: 1.6; color: #8fa5c6; max-width: 520px; margin: 0; }
+.replay-waiting .replay-waiting-detail { font: 10px ui-monospace, monospace; color: #6f86a6; }
+.replay-controls > button.replay-follow { width: auto; height: 29px; padding: 0 12px; border-radius: 15px; display: flex; align-items: center; gap: 6px; font-size: 9px; white-space: nowrap; }
 @media (max-width: 760px) {
   .replay-app { padding: 14px 15px 12px; }
   .replay-header { flex-wrap: wrap; gap: 15px; }

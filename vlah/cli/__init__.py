@@ -11,6 +11,7 @@ from vlah import __version__
 from vlah.adapters.human.cli.human import CliHuman
 from vlah.arms.config import PRESETS
 from vlah.cli.charter import init_problem, sign_problem
+from vlah.cli.run_files import run_directory
 from vlah.cli.views import (
     show_demo,
     show_events,
@@ -22,6 +23,11 @@ from vlah.cli.views import (
 )
 from vlah.core.types.clock import SystemClock
 from vlah.core.types.events import EventType
+from vlah.observatory.dev_server import (
+    RECORDING_FILE_NAME,
+    UI_DIRECTORY,
+    serve_recording,
+)
 from vlah.ports.errors import NotSupportedError
 from vlah.runtime.api import ArmRunRequest
 from vlah.runtime.command import RunRequest, run_problem
@@ -144,6 +150,15 @@ def main(argv: list[str] | None = None) -> int:
             "over HTTP; vlah stack check runs first."
         ),
     )
+    run_parser.add_argument(
+        "--ui",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Record the run and serve the dev UI on it, from a source checkout's "
+            "ui/ folder; the page opens in a browser when this is a terminal."
+        ),
+    )
     arm_commands = commands.add_parser(
         "arm", help="Entry points for the testbed's arm runner."
     ).add_subparsers(dest="arm_command", required=True)
@@ -205,6 +220,12 @@ def main(argv: list[str] | None = None) -> int:
     add_run_arguments(
         commands.add_parser(
             "stop", help="Stop a run cleanly; everything learned is kept."
+        ),
+        False,
+    )
+    add_run_arguments(
+        commands.add_parser(
+            "ui", help="Serve the dev UI on a run's recording, live or finished."
         ),
         False,
     )
@@ -294,6 +315,13 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif arguments.command == "stop":
             stop_run(arguments.name, arguments.run_id, SystemClock(), sys.stdout)
+        elif arguments.command == "ui":
+            serve_recording(
+                run_directory(arguments.name, arguments.run_id) / RECORDING_FILE_NAME,
+                UI_DIRECTORY,
+                sys.stdout,
+                sys.stdout.isatty(),
+            )
         elif arguments.command == "demo":
             # The demo's story is its output; the components' progress logs are not.
             logging.basicConfig(level=logging.WARNING, format="%(message)s")
@@ -325,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
                     allow_unenforced_egress=arguments.unsafe_no_sandbox,
                     is_resume=arguments.resume is not None,
                     stack=arguments.stack,
+                    ui_directory=UI_DIRECTORY if arguments.ui else None,
+                    should_open_browser=arguments.ui and sys.stdout.isatty(),
                 )
             )
     except (OSError, ValueError, RuntimeError, NotSupportedError) as error:

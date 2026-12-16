@@ -1,6 +1,7 @@
 """Public replay observations, with separate worker, session and artifact identities."""
 
 import json
+import statistics
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -19,12 +20,16 @@ from vlah.core.types.events import (
     BaselineAdvanced,
     BaselineReverted,
     Event,
+    IntegrationFailed,
+    RemeasureReady,
     ResultReady,
     event_from_json,
     event_to_json,
 )
+from vlah.core.types.sources import Paired
 from vlah.core.types.tasks import Task
 from vlah.runtime.api import Report, RunStatus
+from vlah.runtime.status import RunStatusFile
 
 
 @dataclass
@@ -89,6 +94,16 @@ class CandidateLineage(FrozenModel):
     parents: tuple[str, ...]
 
 
+def measurement_text(score: float | None, paired: Paired | None) -> str:
+    """A judged score and its paired gain over the baseline, as the event recorded them."""
+    if score is None:
+        return "void"
+    elif paired is None:
+        return f"score {score:.4g}"
+    else:
+        return f"score {score:.4g}, gain {paired.mean:+.3g} ± {paired.se:.2g}"
+
+
 def reference_id(reference: str) -> str:
     if reference.startswith(("c-", "baseline@", "task:", "candidate:")):
         return reference
@@ -118,6 +133,7 @@ class TraceRecorder:
     lock: threading.RLock = field(default_factory=threading.RLock)
     seen_events: set[str] = field(default_factory=set)
     run_states: list[RunObservation] = field(default_factory=list)
+    status_files: list[RunObservation] = field(default_factory=list)
     report_data: dict[str, JsonValue] | None = None
     report_at: float | None = None
     report_error: str | None = None
@@ -133,6 +149,33 @@ class TraceRecorder:
             payload: dict[str, JsonValue] = asdict(status)
             if not self.run_states or self.run_states[-1].status != payload:
                 self.run_states.append(RunObservation(self.now_seconds(), payload))
+                self.publish()
+            else:
+                pass
+
+    def record_status_file(self, status: RunStatusFile) -> None:
+        """The status file vlah status reads, kept when something in it changed.
+
+        Its recent events are in the recording already, and the times that move on
+        every supervisor tick are left out so that a quiet run adds no snapshots.
+        """
+        with self.lock:
+            payload: dict[str, JsonValue] = status.model_dump(
+                mode="json",
+                exclude={
+                    "recent_events": True,
+                    "written_ts": True,
+                    "workers": {
+                        "__all__": {
+                            "lease_age_seconds",
+                            "last_heartbeat_ts",
+                            "last_write_ts",
+                        }
+                    },
+                },
+            )
+            if not self.status_files or self.status_files[-1].status != payload:
+                self.status_files.append(RunObservation(self.now_seconds(), payload))
                 self.publish()
             else:
                 pass
@@ -403,7 +446,13 @@ class TraceRecorder:
                     identity,
                     "baseline",
                     identity,
-                    f"{len(baseline.candidates)} accepted candidates; n={len(baseline.per_seed)}.",
+                    f"{len(baseline.candidates)} accepted candidates; "
+                    + (
+                        f"score {statistics.fmean(baseline.per_seed):.4g} over "
+                        f"n={len(baseline.per_seed)}."
+                        if baseline.per_seed
+                        else "not measured."
+                    ),
                     "integrator",
                     "shared",
                     path,
@@ -444,7 +493,25 @@ class TraceRecorder:
             if isinstance(event.data, ResultReady):
                 detail = event.data.model_dump_json()
                 target = f"candidate:{event.data.candidate}"
-                self.state(target, "result ready", event.seq)
+                self.state(
+                    target,
+                    (
+                        "result ready: "
+                        if event.data.constraint_ok or event.data.score is None
+                        else "result ready, constraint failed: "
+                    )
+                    + measurement_text(event.data.score, event.data.paired),
+                    event.seq,
+                )
+            elif isinstance(event.data, RemeasureReady):
+                target = f"candidate:{event.data.candidate}"
+                detail = event.data.model_dump_json()
+                self.state(
+                    target,
+                    f"remeasured on {event.data.dataset}: "
+                    + measurement_text(event.data.score, event.data.paired),
+                    event.seq,
+                )
             elif isinstance(event.data, BaselineAdvanced):
                 target = f"candidate:{event.data.candidate}"
                 detail = event.data.model_dump_json()
@@ -457,9 +524,11 @@ class TraceRecorder:
                     self.state(
                         f"candidate:{candidate}", "removed by rollback", event.seq
                     )
-            elif event.type == "integration_failed" and event.target:
-                target = f"candidate:{event.target}"
-                self.state(target, "integration failed", event.seq)
+            elif isinstance(event.data, IntegrationFailed):
+                target = f"candidate:{event.data.candidate}"
+                self.state(
+                    target, f"integration failed: {event.data.reason}", event.seq
+                )
             else:
                 pass
             self.events.append(
@@ -504,6 +573,7 @@ class TraceRecorder:
                 "events": [asdict(event) for event in self.events],
                 "sessions": [asdict(session) for session in self.sessions],
                 "run_states": [asdict(state) for state in self.run_states],
+                "status_files": [asdict(state) for state in self.status_files],
                 "report": self.report_data,
                 "report_at": self.report_at,
                 "report_error": self.report_error,

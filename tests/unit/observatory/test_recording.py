@@ -5,13 +5,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from random import Random
 
+import pytest
+
 from tests.fixtures.fakes import FakeLeases
 from tests.fixtures.herd import make_store_blackboard
 from tests.fixtures.runtime import MemoryAssembly, WaitingRunner, toy_problem
-from ui.live import RecordingAssembly, start_recorded
-from ui.observed_executor import ObservedExecutor
 from ui.record_replay import record
-from ui.replay_recording import TraceRecorder
 from vlah.adapters.memory.executor import MemoryExecutor, ScriptedSession
 from vlah.adapters.memory.model import MemoryModel
 from vlah.adapters.memory.store import MemoryVectorIndex
@@ -22,6 +21,9 @@ from vlah.core.types.clock import FakeClock
 from vlah.core.types.ids import ActorId
 from vlah.core.types.params import Params
 from vlah.core.types.tasks import Task
+from vlah.observatory.executor import ObservedExecutor
+from vlah.observatory.live import RecordingAssembly, start_recorded
+from vlah.observatory.recording import TraceRecorder
 from vlah.ports.executor import AgentSpec, StartPack
 from vlah.runtime.herd import build_herd
 
@@ -64,6 +66,13 @@ def test_recording_is_deterministic_and_contains_real_feedback(tmp_path: Path) -
         for session in followups
     )
     assert any(session["kind"] == "rebase_compose" for session in recording["sessions"])
+    statuses = {state["status"] for node in nodes.values() for state in node["states"]}
+    assert any(
+        status.startswith("result ready: score ") and "gain" in status
+        for status in statuses
+    ), "a judged candidate shows the score and gain its result event recorded"
+    assert any(status.startswith("integration failed: ") for status in statuses)
+    assert "score 10.83 over n=5" in nodes["baseline@1"]["detail"]
     assert any(
         sum(
             edge["target"] == identity and edge["relation"] == "candidate parent"
@@ -229,8 +238,40 @@ def test_live_run_wrapper_attaches_before_workers_and_closes_after_runtime(
     assert completed["run_states"][-1]["status"]["worker_count"] == 2
     assert completed["report"]["deliverable"]["k"] == run.report().deliverable.k
     assert completed["report"]["metrics"]["holdout_score"] is None
+    final_status = completed["status_files"][-1]["status"]
+    assert final_status["phase"] == "finished"
+    assert final_status["stop_reason"] == "stop() was called"
+    assert "recent_events" not in final_status, "the recording holds every event"
     identities = {node["id"] for node in completed["nodes"]}
     assert all(
         edge["source"] in identities and edge["target"] in identities
         for edge in completed["edges"]
     )
+
+
+def test_a_recording_that_cannot_be_written_never_stops_the_run(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The recorder is a viewer's aid: a run that costs judge runs and model calls
+    must start, stop and report the same when its recording has nowhere to go."""
+    clock = FakeClock()
+    herd = build_herd(
+        toy_problem(tmp_path, worker_count=1),
+        "S2",
+        RecordingAssembly(MemoryAssembly(clock=clock, root=tmp_path)),
+        "unrecorded-run",
+        root=tmp_path,
+        worker_count=1,
+        duration_seconds=60,
+        clock=clock,
+        random=Random(0),
+        runner=WaitingRunner(),
+    )
+    not_a_directory = tmp_path / "taken"
+    not_a_directory.write_text("a file where the recording's folder should be")
+    run = start_recorded(herd, not_a_directory / "recording.json")
+    assert "could not start recording" in caplog.text
+    assert run.status().is_running
+    run.stop()
+    assert run.wait(1)
+    assert run.report().deliverable.k == 0

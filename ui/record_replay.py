@@ -12,7 +12,6 @@ from pydantic import BaseModel
 from tests.fixtures.herd import passing_gate
 from tests.fixtures.integrator import ScriptedMeasurer, per_seed
 from tests.fixtures.runtime import MemoryAssembly, toy_problem
-from ui.replay_recording import TraceRecorder
 from vlah.adapters.memory.executor import (
     MemoryExecutor,
     ScriptedHarness,
@@ -32,6 +31,7 @@ from vlah.core.types.claims import Claim, render_claim
 from vlah.core.types.clock import FakeClock
 from vlah.core.types.ids import ActorId, format_claim_id
 from vlah.core.types.sources import ScoreResult, SourceDecl
+from vlah.observatory.recording import TraceRecorder
 from vlah.ports.harness import Workspace
 from vlah.ports.signal_source import CandidateRef, Dataset
 from vlah.runtime.api import Report, RunStatus

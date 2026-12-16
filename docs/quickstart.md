@@ -190,6 +190,8 @@ uv run vlah stop cache-hit       # stop cleanly; everything learned so far is ke
 
 Each command takes `--run-id` (by default, the run that changed last), and all but `stop` take `--json`. The run writes its live state to `cache-hit/.herd/runs/<run id>/status.json`, which [the status file](status-file.md) describes.
 
+From a source checkout, `vlah run` also prints the address of a live page of the run, the [observatory](../ui/README.md#watch-a-real-run), once you have run `npm --prefix ui ci`. `uv run vlah ui cache-hit` shows a recorded run again after it ends, and `vlah run --no-ui` turns the recording and the page off.
+
 The herd sends you a question only for big decisions, such as dropping a direction that holds a large share of the budget. Each question comes with options and a default that is applied if you don't answer in time (8 hours unless you change it). The default is always the safe choice: pause the affected direction rather than kill or continue it.
 
 ## 7. Read the result

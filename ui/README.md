@@ -21,6 +21,34 @@ npm run dev
 The generated recording is committed, so viewing it does not require Python.
 Keep the server on loopback; this is not an authenticated remote deployment.
 
+## Watch a real run
+
+In a source checkout, `vlah run` records the run and serves this page on it:
+
+```bash
+npm --prefix ui ci                        # once
+uv run vlah run my-problem --workers 8    # prints: dev UI: http://127.0.0.1:<port>/
+uv run vlah ui my-problem                 # the same page on a run again, live or finished
+```
+
+- The page opens in your browser when `vlah run` is started from a terminal. From a
+  script or a log redirect it only prints the address.
+- It follows that run from the first moment and never shows the bundled recording.
+  Until the run has published something (vlah scores the baseline with the judge
+  first) it shows a waiting screen.
+- The recording is `<problem>/.herd/runs/<run id>/recording.json`. A resumed run
+  starts a new one and keeps the earlier process's as `recording-<time>.json`.
+- The server is a child of `vlah run`: it stays up through Ctrl-C while the
+  Integrator closes out, stops when the run has ended, and exits by itself if vlah
+  is killed. Its output is `dev-ui.log` beside the recording.
+- `--no-ui` turns the recording and the page off.
+- Without Node.js or `ui/node_modules`, or with vlah installed from a wheel (the
+  page's source is not in the package), the run says so in one line and goes on. It
+  still records, so `vlah ui` can show it later from a checkout.
+
+The recorder is `vlah/observatory/`; it only reads. A recording that cannot be
+written is logged and never changes the run.
+
 ## Explore
 
 - Scroll or pinch to zoom continuously, drag to pan, or select an approach,
@@ -43,7 +71,12 @@ Keep the server on loopback; this is not an authenticated remote deployment.
   canonical envelope and payload are retained, not only the fields used to draw
   the graph. Candidate history exposes recorded result payloads, including sample counts,
   without fabricating scores or counting every contribution as a judge run.
-- **Run report** shows captured `RunStatus` snapshots and the complete `Report`,
+- The line under the title shows, for the replay position, the baseline's score,
+  the judge runs used against their cap, the tasks waiting and the run's phase.
+  They come from the status file `vlah status` reads, so the bundled recording,
+  which has none, does not show them. A candidate's state carries the score and
+  paired gain its result event recorded, and a baseline's detail its mean score.
+- **Run report** shows captured `RunStatus` snapshots, the status file and the complete `Report`,
   including the deliverable, baselines and standing metrics. Snapshots have
   observation times; a later report is not revealed while replaying earlier work.
   Missing holdout results remain `null`, not zero or a simulated verdict.
@@ -101,7 +134,7 @@ an alternative look more active.
 | Scene, marks, trails and selection | `src/CausalMap.tsx` |
 | Spatial layout and camera | `layout_recording` in `src/replay.ts`, `src/spatial.ts`, `src/useWorldCamera.ts` |
 | Inspection | `src/TraceInspector.tsx`, `src/EventInspector.tsx` |
-| Shared semantics to preserve | Recording projection and validation in `src/replay.ts`; Python recording/live adapters; generated recording files |
+| Shared semantics to preserve | Recording projection and validation in `src/replay.ts`; the recorder in `vlah/observatory/`; generated recording files |
 
 For a comparable visual review, use the same committed recording and capture
 the overview at 29 seconds, a multi-parent candidate's Links panel at the end,
@@ -112,71 +145,47 @@ Baseline screenshots: [overview](visual-baseline/causal-overview.jpg),
 [candidate lineage](visual-baseline/causal-lineage.jpg),
 [narrow inspection](visual-baseline/causal-narrow.jpg).
 
-## Attach an observer to a real run
+## Attach the recorder yourself
 
-For the local runtime, wrap the existing assembly with
-`ui.live.RecordingAssembly`, pass it to `build_herd` with the run's existing
-configuration, then call:
+`vlah run` does this for you. From Python, wrap the assembly and start the herd
+through the recorder:
 
 ```python
-from pathlib import Path
+from vlah.observatory.live import RecordingAssembly, start_recorded
 
-from ui.live import start_recorded
-
-run = start_recorded(herd, Path("ui/public/recording.json"))
+herd = build_herd(problem, arm, RecordingAssembly(assembly), run_id, ...)
+run = start_recorded(herd, run_root / "recording.json")
 ```
 
 This prepares the run, lets its Indexer rebuild, captures the public snapshot,
 and then starts workers. The wrapper installs `ObservedExecutor` before worker
 dependencies are built. The returned run preserves `events()`, `status()`,
 `stop()`, `report()` and `wait()`; stopping or waiting for completion closes
-the recorder after the runtime's closeout.
+the recorder after the runtime's closeout. While the run lasts it also records
+the status after every supervisor poll.
 
-`TraceRecorder` consumes an existing blackboard and Indexer through their public
-interfaces. Attach it to a prepared, quiescent run before starting workers:
+`TraceRecorder` (`vlah/observatory/recording.py`) consumes an existing blackboard
+and Indexer through their public interfaces. It reads the initial public snapshot,
+subscribes to subsequent merges and atomically publishes JSON. It never writes to
+the blackboard, installs hooks, opens push credentials or reads private evaluation
+material. A changing initial snapshot is rejected; attach before execution, not
+midway through startup. Pre-attachment artifacts are a snapshot, not invented
+historical timestamps, which is what a resumed run's earlier work looks like.
 
-```python
-from pathlib import Path
+`ObservedExecutor` (`vlah/observatory/executor.py`) forwards the Executor contract
+and records successful starts, observed exits and interrupt replacements.
+Restarting a session keeps its task and worker identities. Checkpoint/state bytes
+and transcript contents are never recorded. Without this instrumentation, session
+state remains **unobserved**; claim publication does not manufacture a running
+task or imply adoption.
 
-from ui.replay_recording import TraceRecorder
-
-recorder = TraceRecorder(blackboard, indexer, clock)
-recorder.start(
-    Path("ui/public/recording.json"),
-    worker_ids_including_compose,
-    compose_actor,
-)
-# Start the existing run normally.
-# At shutdown:
-recorder.stop()
-```
-
-It reads the initial public snapshot, subscribes to subsequent merges and
-atomically publishes JSON. It never writes to the blackboard, installs hooks,
-opens push credentials or reads private evaluation material. A changing initial
-snapshot is rejected; attach before execution, not midway through startup.
-Pre-attachment artifacts are a snapshot, not invented historical timestamps.
-
-For real task/session observations, wrap the execution port in the assembly,
-before worker dependencies are built:
-
-```python
-from ui.observed_executor import ObservedExecutor
-
-observed_executor = ObservedExecutor(executor, recorder)
-```
-
-The wrapper forwards the Executor contract and records successful starts,
-observed exits and interrupt replacements. Restarting a session keeps its task
-and worker identities. Checkpoint/state bytes and transcript contents are never
-recorded. Without this instrumentation, session state remains **unobserved**;
-claim publication does not manufacture a running task or imply adoption.
-
-In the UI, **Provenance → Follow recording.json** follows the published file.
-The Vite watcher excludes this file so updates do not reload the page. Following
-preserves the selected object; HTTP and schema failures show an error and keep
-the last valid recording. **Open recording JSON** loads a saved recording
-locally in the browser without uploading it.
+Started by hand (`npm run dev`), the page opens the bundled recording.
+**Provenance → Follow recording.json** then follows `public/recording.json`, and
+**Open recording JSON** loads a saved recording locally in the browser without
+uploading it; any run's `recording.json` opens this way. Following preserves the
+selected object; HTTP and schema failures show an error and keep the last valid
+recording. Started by vlah, the server answers `/recording.json` with the run's
+own file (`VLAH_RECORDING`, see `vite.config.ts`).
 
 The observer does not add context-fork support to the current harness. Design
 D5 requires full conversation, sandbox and tool-state inheritance; an ordinary
@@ -188,6 +197,8 @@ relationships present in its input.
 | Surface | Supported boundary |
 |---|---|
 | Canonical `Event` | Every current `EventType`, all envelope fields and every payload are recorded using the core serializer. Generic events remain inspectable without inventing graph nodes. |
+| `vlah run`, `vlah ui` | `vlah run` records and serves the page unless told `--no-ui`, on one machine and on the Docker stack (`--stack docker`); `vlah ui` serves a run's recording again. `vlah arm run` (the testbed's entry point) does not record. |
+| Status file | The recording keeps the run's `status.json` whenever it changes, without its recent events and the times that move on every tick. |
 | Local runtime | `RecordingAssembly` / `start_recorded` integrate with the current `LocalHerd`. `events`, `status`, `report`, `stop`, and `wait` retain their runtime results. Captured status/report data is available to the UI. |
 | Executor port | Calls delegate to the supplied executor; actual lifecycle observations keep worker and task identity separate. Unsupported checkpoint/restore remains unsupported. |
 | Blackboard / Indexer | Public snapshots, ordered merged events and derived claim state are read through existing interfaces. No blackboard writes, private transcript reads, or new judging policy are introduced. |
@@ -212,6 +223,10 @@ Alternatively, use an installed Chrome with
 `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`.
 Browser checks start and close their own local server. Set `UI_ARTIFACTS_DIR`
 to retain overview, lineage and narrow-screen screenshots.
+
+`npm run test:recording` runs `tests/unit/observatory/`, which the repository's
+default `uv run pytest` and CI run too, so a change to the runtime that breaks the
+recorder fails there. The browser checks are run by hand.
 
 The checks cover schema failures, chronological projection, retained failures,
 actual multi-parent relationships, worker/session identity, stable geometry,
