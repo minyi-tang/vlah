@@ -1,6 +1,3 @@
-import type { WorldLayout, WorldPoint } from "./spatial.ts";
-import { point_on_path, require_point } from "./spatial.ts";
-
 export interface TraceState { at: number; status: string; sequence: number | null }
 export interface TraceNode {
   id: string; kind: "task" | "claim" | "candidate" | "baseline";
@@ -51,25 +48,6 @@ export function session_at(recording: Recording, worker: string, at_seconds: num
   return recording.sessions.findLast((session) => session.actor === worker && session.start <= at_seconds && (session.end === null || session.end > at_seconds));
 }
 
-export function worker_node(recording: Recording, worker: string, at_seconds: number): string | null {
-  const session = session_at(recording, worker, at_seconds);
-  return session?.task ?? recording.nodes.findLast((node) => node.actor === worker && node.at <= at_seconds)?.id ?? null;
-}
-
-export function worker_point(recording: Recording, layout: WorldLayout, worker: string, at_seconds: number): WorldPoint {
-  const history = recording.nodes.filter((node) => node.actor === worker && node.at <= at_seconds);
-  const latest = history.at(-1);
-  if (!latest) {
-    const index = recording.workers.indexOf(worker);
-    return { x: -550 + index % 20 * 24, y: 550 + Math.floor(index / 20) * 18 };
-  } else {
-    const target = require_point(layout.nodes, latest.id);
-    const previous = history.findLast((node) => node.at < latest.at);
-    const progress = Math.min(1, Math.max(0, at_seconds - latest.at));
-    return previous ? point_on_path(require_point(layout.nodes, previous.id), target, 1 - (1 - progress) ** 3) : target;
-  }
-}
-
 export function visible_graph(recording: Recording, at_seconds: number): { nodes: readonly TraceNode[]; edges: readonly TraceEdge[] } {
   const nodes = recording.nodes.filter((node) => node.at <= at_seconds);
   const identities = new Set(nodes.map((node) => node.id));
@@ -102,6 +80,13 @@ export function status_summary(recording: Recording, at_seconds: number): Status
 
 export function event_target(recording: Recording, event: TraceEvent): string | null {
   return recording.nodes.find((node) => node.id === event.target || node.id === `candidate:${event.target}`)?.id ?? null;
+}
+
+export const REPLAY_SPEEDS = [1, 2, 4, 8, 15, 30, 60, 120, 300];
+
+// The slowest speed that still replays the whole run in about a minute.
+export function replay_speed(duration_seconds: number): number {
+  return REPLAY_SPEEDS.find((speed) => duration_seconds / speed <= 75) ?? REPLAY_SPEEDS.at(-1)!;
 }
 
 export function format_seconds(seconds: number): string {
@@ -187,66 +172,4 @@ export function validate_recording(value: unknown): asserts value is Recording {
       return;
     }
   }
-}
-
-export function layout_recording(recording: Recording): WorldLayout {
-  const points = new Map<string, WorldPoint>();
-  const nodes = new Map(recording.nodes.map((node) => [node.id, node]));
-  const primary = new Map<string, string>();
-  for (const node of recording.nodes) {
-    const parents = recording.edges.filter((edge) => edge.target === node.id);
-    const preferred = node.kind === "baseline" ? "baseline parent"
-      : node.kind === "task" ? "task reference" : node.kind === "candidate" ? "produced" : "evidence";
-    const edge = parents.find((candidate) => candidate.relation === preferred) ?? parents.find((candidate) => candidate.relation === "produced") ?? parents[0];
-    if (edge) {
-      primary.set(node.id, edge.source);
-    } else {
-      continue;
-    }
-  }
-  const visiting = new Set<string>();
-  function place(identity: string): WorldPoint {
-    const existing = points.get(identity);
-    if (existing) {
-      return existing;
-    } else if (visiting.has(identity)) {
-      throw new Error("The recording's primary causal relationships contain a cycle.");
-    } else {
-      visiting.add(identity);
-      const node = nodes.get(identity);
-      if (!node) {
-        throw new Error(`Missing spatial artifact ${identity}.`);
-      } else {
-        const worker_index = recording.workers.indexOf(node.actor);
-        const parent_id = primary.get(identity);
-        const parent = parent_id ? place(parent_id) : null;
-        const angle = worker_index >= 0 ? worker_index * 2.3999632297 - Math.PI / 2
-          : parent ? Math.atan2(parent.y, parent.x) : 0;
-        const siblings = parent_id ? [...primary].filter(([, source]) => source === parent_id).map(([target]) => target) : [];
-        const sibling_index = siblings.indexOf(identity);
-        const spread = Math.ceil(sibling_index / 2) * (sibling_index % 2 ? 1 : -1) * 45;
-        const point = node.kind === "baseline" ? { x: (parent?.x ?? -120) + 120, y: (parent?.y ?? 30) - 30 }
-          : parent ? { x: parent.x + Math.cos(angle) * 125 - Math.sin(angle) * spread, y: parent.y + Math.sin(angle) * 125 + Math.cos(angle) * spread }
-            : { x: Math.cos(angle) * (100 + Math.sqrt(worker_index + 1) * 34), y: Math.sin(angle) * (100 + Math.sqrt(worker_index + 1) * 34) };
-        visiting.delete(identity);
-        points.set(identity, point);
-        return point;
-      }
-    }
-  }
-  for (const node of recording.nodes) place(node.id);
-  for (const [identity, point] of points) {
-    points.set(identity, { x: point.x * 0.82 - 220, y: point.y * 0.82 + 120 });
-  }
-  const approaches = new Map<string, WorldPoint>();
-  for (const approach of new Set(recording.nodes.map((node) => node.approach))) {
-    const members = recording.nodes.filter((node) => node.approach === approach).map((node) => points.get(node.id)!);
-    approaches.set(approach, { x: members.reduce((sum, point) => sum + point.x, 0) / members.length, y: members.reduce((sum, point) => sum + point.y, 0) / members.length });
-  }
-  const all_points = [...points.values()];
-  const left = Math.min(...all_points.map((point) => point.x)) - 180;
-  const right = Math.max(...all_points.map((point) => point.x)) + 180;
-  const top = Math.min(...all_points.map((point) => point.y)) - 180;
-  const bottom = Math.max(...all_points.map((point) => point.y)) + 180;
-  return { nodes: points, approaches, bounds: { x: left, y: top, width: right - left, height: bottom - top } };
 }

@@ -2,6 +2,7 @@ import { ArrowDownRight, ArrowUpLeft, X } from "lucide-react";
 import { useState } from "react";
 import type { ReactElement } from "react";
 
+import { files_of_worker } from "./city.ts";
 import { event_target, format_seconds, node_by_id, session_at, state_at } from "./replay.ts";
 import type { EntitySelection, Recording } from "./replay.ts";
 
@@ -18,6 +19,7 @@ export function TraceInspector({ recording, selection, time, on_select, on_close
   const links = node ? recording.edges.filter((edge) => (edge.target === node.id || edge.source === node.id) && edge.at <= time) : [];
   const events = node ? recording.events.filter((event) => event.at <= time && event_target(recording, event) === node.id) : [];
   const current = active ?? sessions.at(-1);
+  const files = worker ? files_of_worker(recording, worker, time) : [];
   const label = node?.title ?? worker!;
   const tabs = ["overview", "history", "links"] as const;
   return <aside className="trace-inspector" aria-label={`Inspect ${label}`}>
@@ -34,6 +36,7 @@ export function TraceInspector({ recording, selection, time, on_select, on_close
         <p className="trace-goal">{node?.detail ?? current?.goal ?? "This worker has no observed task at this time."}</p>
         {node ? <><label>PROVENANCE</label><code>{node.source}</code><p>First observed at {format_seconds(node.at)}.</p><button type="button" className="trace-inline-link" onClick={() => on_select({ kind: "worker", id: node.actor })} disabled={!recording.workers.includes(node.actor)}>Author: {node.actor}</button></> : <>
           <div className="trace-totals"><span><b>{sessions.length}</b> observed sessions</span><span><b>{contributions.length}</b> published artifacts</span></div>
+          {files.length > 0 ? <><label>FILES CHANGED</label><ul className="trace-files">{files.map((entry) => <li key={entry.file}><span>{entry.file}</span><time>by {format_seconds(entry.at)}</time></li>)}</ul></> : null}
           <p className="trace-explanation">A new session or follow-up task does not create another worker. These are this worker's observations in the recorded run, not current production liveness.</p>
         </>}
       </> : name === "history" ? <>
