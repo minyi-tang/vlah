@@ -1,24 +1,33 @@
-import { Activity, ArrowUpRight, CircleHelp, FolderOpen, Orbit, Pause, Play, Radio, RotateCcw, Search, Users, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, ArrowUpRight, CircleHelp, FolderOpen, Radio, Search, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 
-import { CausalMap } from "./CausalMap.tsx";
+import { approach_color, build_city, format_score, format_span, holdout_score } from "./city.ts";
+import type { Mark } from "./city.ts";
+import { Legend, Timeline } from "./CityHud.tsx";
+import { CityMap } from "./CityMap.tsx";
 import { EventInspector } from "./EventInspector.tsx";
 import { RECORDING } from "./recording.ts";
-import { event_by_id, event_id, event_target, format_seconds, layout_recording, node_by_id, session_at, status_summary, validate_recording, worker_node } from "./replay.ts";
+import { event_by_id, event_id, format_seconds, replay_speed, session_at, status_summary, validate_recording } from "./replay.ts";
 import type { Recording, Selection } from "./replay.ts";
-import type { CameraScope } from "./spatial.ts";
 import { TraceInspector } from "./TraceInspector.tsx";
 
 validate_recording(RECORDING);
 const DEFAULT_RECORDING: Recording = RECORDING;
+const TICKER_LINES = 6;
+
+function still_recorded(recording: Recording, selection: Selection, at_seconds: number): boolean {
+  return selection === null ? false
+    : selection.kind === "worker" ? recording.workers.includes(selection.id)
+      : selection.kind === "node" ? recording.nodes.some((node) => node.id === selection.id && node.at <= at_seconds)
+        : recording.events.some((event) => event_id(event) === selection.id && event.at <= at_seconds);
+}
 
 export default function App(): ReactElement {
   const [recording, set_recording] = useState<Recording>(DEFAULT_RECORDING);
   const [time, set_time] = useState(0);
   const [playing, set_playing] = useState(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const [speed, set_speed] = useState(1);
-  const [scope, set_scope] = useState<CameraScope>({ level: "overview" });
+  const [chosen_speed, set_speed] = useState<number | null>(null);
   const [selection, set_selection] = useState<Selection>(null);
   const [panel, set_panel] = useState<"workers" | "events" | "source" | "run" | null>(null);
   const [query, set_query] = useState("");
@@ -28,18 +37,22 @@ export default function App(): ReactElement {
   const [source_label, set_source_label] = useState("CORE RECORDING · SCRIPTED I/O");
   const file_input = useRef<HTMLInputElement>(null);
   const has_followed = useRef(false);
+  const city = useMemo(() => build_city(recording), [recording]);
+  const speed = chosen_speed ?? replay_speed(recording.duration_seconds);
   const finished = time >= recording.duration_seconds;
   const running = playing && !finished && !following;
   const active_sessions = recording.sessions.filter((session) => session.start <= time && (session.end === null || session.end > time));
   const events = recording.events.filter((event) => event.at <= time);
-  const baselines = recording.nodes.filter((node) => node.kind === "baseline" && node.at <= time);
-  const current_baseline = baselines.toSorted((left, right) => Number(left.id.slice(9)) - Number(right.id.slice(9))).at(-1);
-  const results = events.filter((event) => event.kind === "result_ready");
   const run_state = recording.run_states?.findLast((state) => state.at <= time);
   const status_file = recording.status_files?.findLast((state) => state.at <= time);
   const summary = status_summary(recording, time);
   const run_ended = recording.run_states?.at(-1)?.status.is_running === false;
   const report_visible = recording.report && (recording.report_at === undefined || recording.report_at === null || recording.report_at <= time);
+  const floors = city.floors.filter((floor) => floor.at <= time);
+  const notes = city.sites.filter((site) => site.kind === "note" && site.worker !== null && site.appears_at <= time);
+  const moment = city.moments.findLast((entry) => entry.at <= time && time - entry.at < 1.5 * city.ring_seconds);
+  const arm = run_state?.status.arm ?? recording.run_states?.[0]?.status.arm;
+  const held_out = report_visible ? holdout_score(recording) : null;
 
   useEffect(() => {
     if (!running) {
@@ -84,15 +97,13 @@ export default function App(): ReactElement {
             const content = await response.text();
             const next: unknown = JSON.parse(content);
             validate_recording(next);
-            layout_recording(next);
             if (content !== last_content) {
               set_recording(next);
               set_time(next.duration_seconds);
-              set_selection((previous) => previous && (previous.kind === "worker" ? next.workers.includes(previous.id) : previous.kind === "node" ? next.nodes.some((node) => node.id === previous.id) : next.events.some((event) => event_id(event) === previous.id)) ? previous : null);
-              set_scope((previous) => previous.level !== "node" || next.nodes.some((node) => node.id === previous.id) ? previous : { level: "overview" });
+              set_selection((previous) => still_recorded(next, previous, next.duration_seconds) ? previous : null);
               last_content = content;
             } else {
-              // Keep the camera where the reader left it when the file is unchanged.
+              // An unchanged file leaves the reader's place and selection alone.
             }
             has_followed.current = true;
             set_waiting(false);
@@ -117,51 +128,49 @@ export default function App(): ReactElement {
     }
   }, [following]);
 
-  function select(next: NonNullable<Selection>): void {
+  function select(next: Selection): void {
     set_selection(next);
-    set_panel(null);
-    set_query("");
-    const node_id = next.kind === "node" ? next.id : next.kind === "worker" ? worker_node(recording, next.id, time) : event_target(recording, event_by_id(recording, next.id));
-    if (node_id) set_scope({ level: "node", id: node_id });
-    else if (next.kind !== "event") set_scope({ level: "overview" });
-    else { return; }
-  }
-  function navigate(next: CameraScope): void {
-    set_scope(next);
-    set_selection(null);
+    if (next) { set_panel(null); set_query(""); } else { return; }
   }
   function seek(next: number): void {
     set_following(false);
     set_playing(false);
     set_time(next);
-    set_selection(null);
-    if (scope.level === "node" && node_by_id(recording, scope.id).at > next) set_scope({ level: "overview" });
-    else { return; }
+    set_selection((previous) => still_recorded(recording, previous, next) ? previous : null);
   }
   function restart(): void {
-    set_following(false); set_time(0); set_playing(true); set_selection(null); set_scope({ level: "overview" });
+    set_following(false); set_time(0); set_playing(true); set_selection(null);
+  }
+  // A building rises over part of a ring, so a jump lands just after the moment itself.
+  function jump(mark: Mark): void {
+    seek(Math.min(recording.duration_seconds, mark.at + 0.3 * city.ring_seconds));
+    select(mark.selection);
   }
   async function open_file(file: File): Promise<void> {
     set_following(false);
     try {
       const parsed: unknown = JSON.parse(await file.text());
       validate_recording(parsed);
-      layout_recording(parsed);
       set_following(false); set_recording(parsed); set_time(0); set_playing(false);
       set_source_label("IMPORTED RECORDING");
-      set_selection(null); set_scope({ level: "overview" }); set_error(null);
+      set_selection(null); set_error(null);
     } catch (failure) {
       set_error(`Could not open ${file.name}: ${failure instanceof Error ? failure.message : String(failure)}`);
     }
+  }
+  function toggle_panel(name: NonNullable<typeof panel>): void {
+    set_panel(panel === name ? null : name);
+    set_selection(null);
   }
 
   const shown_workers = recording.workers.filter((worker) => {
     const session = session_at(recording, worker, time);
     return `${worker} ${session?.goal ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
   });
+  const brand = <div className="city-brand"><strong>vlah</strong><span>herd observatory</span></div>;
   if (waiting) {
-    return <main className="replay-app">
-      <header className="replay-header"><div className="replay-brand"><Orbit size={26} /><strong>vlah.</strong><span>THE OBSERVATORY</span></div></header>
+    return <main className="city-app">
+      <header className="city-header">{brand}</header>
       <div className="replay-waiting" role="status"><h1>Waiting for the run to publish its first recording</h1>
         <p>vlah scores the starting baseline with the judge before any worker starts, which can take a few minutes. This page fills in by itself; it never shows another run in the meantime.</p>
         {error ? <p className="replay-waiting-detail">Last check: {error}</p> : null}</div>
@@ -169,24 +178,42 @@ export default function App(): ReactElement {
   } else {
     // The recording below is the followed run, the bundled one or an imported file.
   }
-  return <main className="replay-app">
-    <a className="skip-link" href="#causal-view">Skip to the recorded universe</a>
-    <header className="replay-header"><div className="replay-brand"><Orbit size={26} /><strong>vlah.</strong><span>THE OBSERVATORY</span></div>
-      <nav aria-label="Recording tools"><button type="button" onClick={() => { set_panel(panel === "workers" ? null : "workers"); set_selection(null); }}><Users size={14} /> Workers</button><button type="button" onClick={() => { set_panel(panel === "events" ? null : "events"); set_selection(null); }}><Activity size={14} /> Event trail</button><button type="button" onClick={() => { set_panel(panel === "run" ? null : "run"); set_selection(null); }}>Run report</button><button type="button" onClick={() => { set_panel(panel === "source" ? null : "source"); set_selection(null); }}><CircleHelp size={14} /> Provenance</button></nav>
-      <label className="replay-search"><Search size={13} /><input aria-label="Find a worker" placeholder="Find a worker or current goal" value={query} onChange={(event) => { set_query(event.target.value); set_panel("workers"); set_selection(null); }} /></label>
+  return <main className="city-app" onKeyDown={(event) => { if (event.key === "Escape") { set_selection(null); set_panel(null); } else { return; } }}>
+    <a className="skip-link" href="#city-view">Skip to the city</a>
+    <header className="city-header">{brand}
+      <nav aria-label="Recording tools"><button type="button" aria-pressed={panel === "workers"} onClick={() => toggle_panel("workers")}><Users size={14} /> Workers</button><button type="button" aria-pressed={panel === "events"} onClick={() => toggle_panel("events")}><Activity size={14} /> Event trail</button><button type="button" aria-pressed={panel === "run"} onClick={() => toggle_panel("run")}>Run report</button><button type="button" aria-pressed={panel === "source"} onClick={() => toggle_panel("source")}><CircleHelp size={14} /> Provenance</button></nav>
+      <label className="city-search"><Search size={13} /><input aria-label="Find a worker" placeholder="Find a worker or current goal" value={query} onChange={(event) => { set_query(event.target.value); set_panel("workers"); set_selection(null); }} /></label>
     </header>
-    <div className="replay-heading"><div><h1>{recording.name}</h1><p>Not a tree of new agents. A growing history of work.</p></div><span className="replay-source">{following ? error ? "RECORDING DISCONNECTED" : "FOLLOWING RECORDING FILE" : source_label}</span></div>
-    <div className="replay-metrics" aria-label="Observed runtime state"><span><strong>{recording.workers.length - 1}</strong> fixed workers + compose</span><span><strong>{active_sessions.length}</strong> observed running sessions</span><span><strong>{results.length}</strong> worker results</span><span><strong>{current_baseline?.title ?? "—"}</strong> shared baseline{summary && summary.baseline_score !== null ? ` · score ${summary.baseline_score.toPrecision(4)}` : ""}</span>{summary ? <><span><strong>{summary.judge_runs_used}</strong>{summary.judge_run_cap === null ? "" : ` of ${summary.judge_run_cap}`} judge runs</span><span><strong>{summary.tasks_waiting}</strong> tasks waiting</span><span><strong>{summary.phase}</strong>{summary.stop_reason ? ` · ${summary.stop_reason}` : ""}</span></> : null}</div>
-    <nav className="approach-navigation" aria-label="Exploration scope"><button type="button" onClick={() => navigate({ level: "overview" })}>Whole run</button>{[...new Set(recording.nodes.filter((node) => node.at <= time && node.approach !== "shared").map((node) => node.approach))].map((approach) => <button type="button" key={approach} onClick={() => navigate({ level: "approach", id: approach })}>{approach}</button>)}{scope.level === "node" ? <span>{node_by_id(recording, scope.id).title}</span> : null}</nav>
     {error ? <div className="replay-error" role="alert">{error}<button type="button" aria-label="Dismiss error" onClick={() => set_error(null)}><X size={15} /></button></div> : null}
-    <section id="causal-view" className="replay-stage">
-      <CausalMap recording={recording} time={time} scope={scope} selection={selection} playing={running} on_navigate={navigate} on_select={select} />
+    <section id="city-view" className="city-view">
+      <CityMap recording={recording} city={city} time={time} selection={selection} is_card_open={selection !== null || panel !== null} on_select={select} />
+      <div className="hud hud-title">
+        <div className="eyebrow">VLAH{typeof arm === "string" ? ` · arm ${arm}` : ""} · <span className={`replay-source${following && !error ? " is-live" : ""}`}>{following ? error ? "RECORDING DISCONNECTED" : "FOLLOWING RECORDING FILE" : source_label}</span></div>
+        <div className="city-clock">{format_seconds(time)}</div>
+        <h1>{recording.name}</h1>
+        <p className="city-sub">a new ring every {format_span(city.ring_seconds)}{summary ? ` · ${summary.phase}${summary.stop_reason ? `, ${summary.stop_reason}` : ""}` : ""}</p>
+        {moment ? <p className="panel city-moment" role="status">{moment.text}</p> : null}
+      </div>
+      <div className="hud hud-ticker"><div className="eyebrow">New notes</div><pre>{notes.slice(-TICKER_LINES).toReversed().map((site) => `+ ${site.label}`).join("\n")}</pre></div>
+      <div className="hud hud-foot">
+        <div className="panel hud-stats" aria-label="Observed runtime state">
+          <div><b>{floors.length === 0 ? "—" : floors.at(-1)!.score === null ? floors.at(-1)!.node_id.replace("baseline@", "#") : format_score(floors.at(-1)!.score!)}</b><span>{floors.at(-1)?.score === null ? "baseline" : "score"}</span></div>
+          <div><b>{Math.max(0, floors.length - 1)}</b><span>merged</span></div>
+          <div><b>{notes.length}</b><span>notes</span></div>
+          {summary ? <div><b>{summary.judge_runs_used}</b><span>judge runs{summary.judge_run_cap === null ? "" : ` of ${summary.judge_run_cap}`}</span></div> : <div><b>{events.filter((event) => event.kind === "result_ready").length}</b><span>judged results</span></div>}
+          <div><b>{active_sessions.length}</b><span>of {recording.workers.length - 1} workers at work</span></div>
+          {summary ? <div><b>{summary.tasks_waiting}</b><span>tasks waiting</span></div> : null}
+          {held_out === null ? null : <div><b>{format_score(held_out)}</b><span>on held-out data</span></div>}
+        </div>
+        <Legend city={city} />
+      </div>
       {selection ? selection.kind === "event" ? <EventInspector recording={recording} event={event_by_id(recording, selection.id)} on_select={select} on_close={() => set_selection(null)} /> : <TraceInspector key={`${selection.kind}:${selection.id}`} recording={recording} selection={selection} time={time} on_select={select} on_close={() => set_selection(null)} /> : null}
       {panel ? <aside className={`trace-drawer drawer-${panel}`}><header><h2>{panel === "workers" ? `All ${recording.workers.length - 1} workers + compose` : panel === "events" ? "Recorded event trail" : panel === "run" ? "Run snapshots & report" : "Where this view comes from"}</h2><button type="button" aria-label="Close panel" onClick={() => set_panel(null)}><X size={17} /></button></header>
         {panel === "workers" ? <div className="trace-drawer-content">{shown_workers.length === 0 ? <p>No matching worker or current goal.</p> : shown_workers.map((worker) => {
           const session = session_at(recording, worker, time);
           const observed = recording.sessions.some((entry) => entry.actor === worker && entry.start <= time);
-          return <button type="button" className="trace-worker-row" key={worker} onClick={() => select({ kind: "worker", id: worker })}><span><strong>{worker}</strong><small>{session?.goal ?? (observed ? "No running session at this recorded moment." : "Session state has not been observed.")}</small></span><em>{session ? "running" : observed ? "idle" : "unknown"}</em></button>;
+          const plot = city.plots.find((entry) => entry.worker === worker);
+          return <button type="button" className="trace-worker-row" key={worker} data-worker-id={worker} onClick={() => select({ kind: "worker", id: worker })}><i style={{ background: approach_color(plot?.approach_index ?? -1, "full") }} /><span><strong>{worker}</strong><small>{session?.goal ?? (observed ? "No running session at this recorded moment." : "Session state has not been observed.")}</small></span><em>{session ? "running" : observed ? "idle" : "unknown"}</em></button>;
         })}</div> : panel === "events" ? <div className="trace-drawer-content">{events.toReversed().map((event) =>
           <button type="button" className="trace-event-row" key={event_id(event)} onClick={() => select({ kind: "event", id: event_id(event) })}><time>{format_seconds(event.at)}</time><span>{event.kind.replaceAll("_", " ")}<small>{event.actor} · merge #{event.sequence ?? "unassigned"}</small></span><ArrowUpRight size={13} /></button>
         )}</div> : panel === "run" ? <div className="trace-drawer-content trace-provenance">
@@ -196,8 +223,8 @@ export default function App(): ReactElement {
           {recording.report_error ? <p role="alert">Report unavailable: {recording.report_error}</p> : null}
         </div> : <div className="trace-drawer-content trace-provenance">
           <p>{recording.provenance}</p>
-          <p>Worker identities do not multiply. Task/session observations, claim references, candidate parents and accepted baselines form the visible graph. Positions and light trails illustrate those records; they are not measured physical motion.</p>
-          <p>Checkpoint/context fork is not supported by the current harness, and this view does not invent it. Session completion is not a judge verdict.</p>
+          <p>Worker identities do not multiply. A worker's strip of the city holds what the recording says it did: a low block for each ring it was at work, a building for each note it shared, a tower for each candidate the judge scored. Distance from the centre is the time of the record. Where a block sits inside its ring is arranged so that blocks do not overlap, and measures nothing.</p>
+          <p>Roads are recorded citations and candidate parents. Checkpoint/context fork is not supported by the current harness, and this view does not invent it. Session completion is not a judge verdict.</p>
           <button type="button" onClick={() => file_input.current?.click()}><FolderOpen size={15} /> Open recording JSON</button>
           <button type="button" aria-pressed={following} onClick={() => { set_playing(false); set_following(!following); }}><Radio size={15} /> {following ? "Stop following recording.json" : "Follow recording.json"}</button>
           <p>File following observes a recorder's published JSON. It does not connect to or launch a production worker. Errors are shown without substituting demo data.</p>
@@ -205,7 +232,9 @@ export default function App(): ReactElement {
         </div>}
       </aside> : null}
     </section>
-    <footer className="replay-controls"><button type="button" aria-label={running ? "Pause replay" : finished ? "Replay from beginning" : "Play replay"} onClick={() => { set_following(false); if (finished) restart(); else set_playing(!playing); }}>{running ? <Pause size={15} /> : <Play size={15} />}</button><button type="button" aria-label="Restart replay" onClick={restart}><RotateCcw size={14} /></button><time>{format_seconds(time)}</time><input type="range" aria-label="Replay position" min={0} max={recording.duration_seconds} step={0.01} value={time} onChange={(event) => seek(Number(event.target.value))} /><time>{format_seconds(recording.duration_seconds)}</time><label><span className="sr-only">Playback speed</span><select aria-label="Playback speed" value={speed} onChange={(event) => set_speed(Number(event.target.value))}><option value={1}>1×</option><option value={2}>2×</option><option value={4}>4×</option></select></label>{__FOLLOWS_RUN__ && !following && !run_ended ? <button type="button" className="replay-follow" onClick={() => { set_playing(false); set_following(true); }}><Radio size={12} /> Back to the live run</button> : null}<span>{following ? "FILE FOLLOW" : finished ? "END OF RECORDING" : running ? "REPLAYING" : "PAUSED"}</span></footer>
+    <Timeline city={city} duration_seconds={recording.duration_seconds} time={time} speed={speed} state={following ? "following" : finished ? "finished" : running ? "running" : "paused"}
+      can_follow={__FOLLOWS_RUN__ && !following && !run_ended} on_toggle={() => { set_following(false); if (finished) restart(); else set_playing(!playing); }} on_restart={restart}
+      on_seek={seek} on_jump={jump} on_speed={set_speed} on_follow={() => { set_playing(false); set_following(true); }} />
     <input ref={file_input} type="file" accept=".json,application/json" className="sr-only" tabIndex={-1} aria-label="Open a recording file" onChange={(event) => { const file = event.target.files?.[0]; if (file) void open_file(file); else { return; } event.target.value = ""; }} />
   </main>;
 }

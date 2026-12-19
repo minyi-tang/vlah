@@ -1,8 +1,9 @@
 # Herd observatory
 
-A dark, continuously zoomable view of VLAH's work: fixed worker identities move
-among recorded tasks and contributions while candidate ancestry, evidence reuse,
-integration and failures leave a persistent causal graph.
+One run of a VLAH herd, drawn as a paper model city that grows outward in rings
+as the run goes on. Each worker has a strip of the city; what it shared and what
+the judge scored stand on that strip as buildings, and every merged baseline adds
+a floor to the tower in the middle.
 
 **The included recording runs real VLAH components with scripted in-memory
 workers, clock and judge. It is not a production run, a benchmark result, or a
@@ -49,40 +50,76 @@ uv run vlah ui my-problem                 # the same page on a run again, live o
 The recorder is `vlah/observatory/`; it only reads. A recording that cannot be
 written is logged and never changes the run.
 
-## Explore
+## Read the city
 
-- Scroll or pinch to zoom continuously, drag to pan, or select an approach,
-  worker or artifact. Existing positions do not rearrange when records arrive.
-  Plus/minus zoom, arrow keys pan, and Home/Escape return to the overview.
-- White lights are workers, diamonds are candidates, and bright milestones are
-  baselines. Historical tasks and claims remain visible. Failed work is retained,
-  not deleted or converted into a successful result.
-- Click a worker for its observed goal, sessions and contributions. The roster
-  and search reach all 100 configured workers and the separate compose slot.
-  A new session is not a new worker; an ended session is not a judge verdict.
-- Click an artifact for its recorded state, history and causal links. Each link
-  names the source field or session observation that establishes it. Multi-parent
-  candidates and baseline integration are joins, not forced into a single tree.
-- Pause, replay, change speed, or scrub backward. Future artifacts and edges
-  disappear on rewind, but worker identities remain. Motion illustrates the
-  observations; it does not claim to measure physical motion or percent complete.
+- **Distance from the centre is time.** The ground grows by one ring per period:
+  30 s for a ten-minute run, and the line under the clock says which. A record
+  stands on the ring of its moment. The pills on the near side label the rings.
+- **Each worker has one strip,** numbered at the rim. Workers on the same approach
+  sit side by side in a district of that approach's colour. On a strip:
+  - a low pale block is one ring in which the worker had a session;
+  - a house is a file it had changed (from the status file, so real runs only);
+  - a building is a note it shared: a white roof is a question, a black roof a
+    dead end;
+  - a tower is a candidate.
+- **A candidate** is a dashed footprint from the moment it is recorded until the
+  judge's result arrives. Then it is a tower, taller the further its score is above
+  the starting baseline. A merged candidate gets its approach's full colour, a
+  black pin and an orange ring on the ground. One that is not merged stays pale;
+  it is retained, not deleted or converted into a successful result.
+- **The tower in the middle is the baseline.** Each accepted baseline adds a floor,
+  edged in the colour of the approach whose candidate was merged, and an orange
+  ripple crosses the city. "target reached" marks the tower's height when the run
+  recorded that its target was reached.
+- **The plaza** holds what belongs to no worker's strip: the Integrator's own
+  measurements (grey roofs) and the compose worker's candidates. They stand where
+  the hand of a clock would point for the time they were made.
+- **Roads** are recorded references: a claim that cites or depends on another, and
+  a candidate built on a parent, including multi-parent candidates. The judge's
+  result record is filed with the candidate it measured, so its links are the
+  tower's.
+- Hover names a building. Click one for its recorded state, history and links;
+  each link names the source field or session observation that establishes it.
+  Click a number at the rim, a low block or a row in **Workers** for a worker: its
+  goal, sessions, contributions and the files it changed. The roster and search
+  reach every worker and the separate compose slot. A new session is not a new
+  worker; an ended session is not a judge verdict.
+- Drag turns the city, scroll or pinch zooms, and double-click or **Reset view**
+  returns to the whole city. With the city focused, plus and minus zoom, the left
+  and right arrows turn it, and Home resets.
+- The bar at the bottom plays, pauses, restarts and scrubs. The speed starts at
+  the slowest one that replays the whole run in about a minute. Marks on the rail
+  are notes (squares in the approach's colour) and judged candidates (dots, filled
+  when merged); click one to jump there and inspect it. A recording with more than
+  60 notes shows them as thin ticks. Scrubbing back removes later buildings; the
+  workers remain.
 - The event trail preserves canonical event types and merge sequence numbers.
-  Every event is inspectable, including events without a graph node. Its complete
+  Every event is inspectable, including events without a building. Its complete
   canonical envelope and payload are retained, not only the fields used to draw
-  the graph. Candidate history exposes recorded result payloads, including sample counts,
-  without fabricating scores or counting every contribution as a judge run.
-- The line under the title shows, for the replay position, the baseline's score,
-  the judge runs used against their cap, the tasks waiting and the run's phase.
-  They come from the status file `vlah status` reads, so the bundled recording,
-  which has none, does not show them. A candidate's state carries the score and
-  paired gain its result event recorded, and a baseline's detail its mean score.
+  the city. Candidate history exposes recorded result payloads, including sample
+  counts, without fabricating scores or counting every contribution as a judge run.
+- The numbers at the bottom left are, for the replay position: the baseline's
+  score, the merges, the notes, the judge runs used against their cap, the workers
+  with a running session, the tasks waiting, and the held-out score once the report
+  has it. Judge runs and tasks waiting come from the status file `vlah status`
+  reads, so the bundled recording, which has none, shows its judged results
+  instead. A candidate's state carries the score and paired gain its result event
+  recorded, and a baseline's detail its mean score.
 - **Run report** shows captured `RunStatus` snapshots, the status file and the complete `Report`,
   including the deliverable, baselines and standing metrics. Snapshots have
   observation times; a later report is not revealed while replaying earlier work.
   Missing holdout results remain `null`, not zero or a simulated verdict.
-- Reduced-motion users start paused; camera navigation becomes immediate and
-  decorative meteor trails are hidden. Inspection tabs work with arrow keys,
-  Home and End. Narrow screens retain search, touch navigation and inspection.
+- Reduced-motion users start paused, and the city does not glide when a panel
+  opens. Inspection tabs work with arrow keys, Home and End. Narrow screens retain
+  search, touch navigation and inspection.
+
+What is arranged and not measured: where a block sits inside its ring and strip is
+chosen so that blocks do not overlap, and a block stands a few rings further out
+when its own ring is full. The slow turn of the city during a replay is decoration.
+A recording's buildings never move while you replay it. While the page follows a
+live run they move only when a worker starts its first session late, when a new
+approach appears, or, before the status file has given the run's time limit, when
+the recording outgrows its ring period.
 
 ## Where the recording comes from
 
@@ -109,18 +146,17 @@ on those identities, multi-parent candidates, failed-integration follow-ups
 and accepted baselines. Regeneration is tested for byte-for-byte determinism.
 Its synthetic scores have no meaning as an experiment or arm comparison.
 
-## Visual baseline for alternatives
+## Visual direction
 
 Coordination lives in [issue #111](https://github.com/minyi-tang/vlah/issues/111).
-Start an alternative from its published baseline commit, in a separate branch;
-do not modify the shared baseline branch. The issue remains the reference for
-this implementation, not a claim that every alternative has already been assigned.
+Start an alternative in a separate branch.
 
-The user likes the current dark, sci-fi visual direction: small lights in a
-large night sky, meteor-like traces, continuous camera movement, and detail
-emerging as you approach. The important distinction is **one space to explore**,
-not cards replacing one another. This is a reference, not a restriction on a
-different presentation the user explicitly requests for a variant.
+The user chose this look after rejecting a dark night-sky graph and a report-like
+sheet: a model city on warm paper, small cream blocks with coloured roofs, black
+pins on merged work, one serif for the clock, and quiet panels in the corners. The
+important distinction is **one space to explore**, not cards replacing one
+another. This is a reference, not a restriction on a different presentation the
+user explicitly requests for a variant.
 
 Keep the meaning of the picture fixed: workers, tasks, sessions, claims,
 candidates and baselines are different entities. Growth and recombination come
@@ -130,20 +166,24 @@ an alternative look more active.
 
 | Area | Starting points |
 |---|---|
-| Overall composition and controls | `src/App.tsx`, `src/replay.css`, `src/night.css` |
-| Scene, marks, trails and selection | `src/CausalMap.tsx` |
-| Spatial layout and camera | `layout_recording` in `src/replay.ts`, `src/spatial.ts`, `src/useWorldCamera.ts` |
+| Overall composition and controls | `src/App.tsx`, `src/CityHud.tsx`, `src/city.css`, `src/styles.css` |
+| What stands where: districts, strips, rings, buildings, roads and the tower | `build_city` in `src/city.ts` |
+| Drawing, picking and the pointer | `src/city_draw.ts`, `src/CityMap.tsx` |
 | Inspection | `src/TraceInspector.tsx`, `src/EventInspector.tsx` |
 | Shared semantics to preserve | Recording projection and validation in `src/replay.ts`; the recorder in `vlah/observatory/`; generated recording files |
 
+The typefaces (Newsreader, IBM Plex Sans and Mono) are npm packages, so the page
+needs no network once `npm ci` has run. A checkout whose `npm ci` is older than
+this view must run it again, or the page fails to load.
+
 For a comparable visual review, use the same committed recording and capture
-the overview at 29 seconds, a multi-parent candidate's Links panel at the end,
-and a 390×844 worker inspection. The desktop reference is 1440×900.
+the overview at 29 seconds, a multi-parent candidate's Links panel, and a 390×844
+worker inspection. The desktop reference is 1440×900.
 `UI_ARTIFACTS_DIR` makes the browser checks save these views.
 
-Baseline screenshots: [overview](visual-baseline/causal-overview.jpg),
-[candidate lineage](visual-baseline/causal-lineage.jpg),
-[narrow inspection](visual-baseline/causal-narrow.jpg).
+Baseline screenshots: [overview](visual-baseline/city-overview.jpg),
+[candidate lineage](visual-baseline/city-lineage.jpg),
+[narrow inspection](visual-baseline/city-narrow.jpg).
 
 ## Attach the recorder yourself
 
@@ -196,13 +236,13 @@ relationships present in its input.
 
 | Surface | Supported boundary |
 |---|---|
-| Canonical `Event` | Every current `EventType`, all envelope fields and every payload are recorded using the core serializer. Generic events remain inspectable without inventing graph nodes. |
+| Canonical `Event` | Every current `EventType`, all envelope fields and every payload are recorded using the core serializer. Generic events remain inspectable without inventing buildings. |
 | `vlah run`, `vlah ui` | `vlah run` records and serves the page unless told `--no-ui`, on one machine and on the Docker stack (`--stack docker`); `vlah ui` serves a run's recording again. `vlah arm run` (the testbed's entry point) does not record. |
 | Status file | The recording keeps the run's `status.json` whenever it changes, without its recent events and the times that move on every tick. |
 | Local runtime | `RecordingAssembly` / `start_recorded` integrate with the current `LocalHerd`. `events`, `status`, `report`, `stop`, and `wait` retain their runtime results. Captured status/report data is available to the UI. |
 | Executor port | Calls delegate to the supplied executor; actual lifecycle observations keep worker and task identity separate. Unsupported checkpoint/restore remains unsupported. |
 | Blackboard / Indexer | Public snapshots, ordered merged events and derived claim state are read through existing interfaces. No blackboard writes, private transcript reads, or new judging policy are introduced. |
-| Project statement | The graph represents retained evidence, reuse, candidate combination and feedback on a moving baseline. It does not claim to prove H1, implement the scorecard, or implement roadmap features that the runtime itself does not yet provide. |
+| Project statement | The city represents retained evidence, reuse, candidate combination and feedback on a moving baseline. It does not claim to prove H1, implement the scorecard, or implement roadmap features that the runtime itself does not yet provide. |
 
 This is compatibility with the **current implemented local interfaces**, not a
 claim that the planned SDK, every future infrastructure adapter, or all
@@ -229,6 +269,7 @@ default `uv run pytest` and CI run too, so a change to the runtime that breaks t
 recorder fails there. The browser checks are run by hand.
 
 The checks cover schema failures, chronological projection, retained failures,
-actual multi-parent relationships, worker/session identity, stable geometry,
-camera continuity, live-file errors, recording imports and real touch input.
+actual multi-parent relationships, worker/session identity, where buildings stand
+and that they never move as records arrive, picking and zoom, live-file errors,
+recording imports and real touch input.
 The Python tests also verify that observing a blackboard does not mutate it.
