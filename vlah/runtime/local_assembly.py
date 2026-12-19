@@ -756,19 +756,26 @@ class LocalAssembly:
         if top_level is None:
             raise ValueError("the problem declares no pull judge in eval/sources/")
         else:
+            calibration = run_calibration(
+                judges[top_level],
+                baseline_directory,
+                self.integrator_sigma,
+                context.run_root / CALIBRATION_FILE_NAME,
+            )
             return EvaluationSetup(
                 sources=tuple(judges[source.id] for source in context.problem.sources),
                 baseline_scores=CommandBaselineScores(
                     judges=judges,
                     baseline_directory=baseline_directory,
                     blackboard=blackboard,
+                    # Unanswered, the eval client would run the judge on baseline@0
+                    # again, on the supervisor's thread, and wait for it.
+                    measured={
+                        (top_level, "dev"): calibration.per_seed,
+                        (top_level, "audit"): calibration.audit_per_seed,
+                    },
                 ),
-                calibration=run_calibration(
-                    judges[top_level],
-                    baseline_directory,
-                    self.integrator_sigma,
-                    context.run_root / CALIBRATION_FILE_NAME,
-                ),
+                calibration=calibration,
                 integrator_params=integrator_params(context.params, context.arm),
                 recorder=None,
                 verdict_judge=judges[top_level],
