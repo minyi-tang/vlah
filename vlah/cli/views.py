@@ -69,14 +69,16 @@ def clock_text(timestamp_seconds: float) -> str:
 
 
 def duration_text(seconds: float) -> str:
-    whole_seconds = int(seconds)
+    """A length of time in whole seconds; a negative one keeps its size behind a minus."""
+    whole_seconds = int(abs(seconds))
+    sign = "-" if seconds < 0 and whole_seconds else ""
     hours, minutes = whole_seconds // 3600, whole_seconds % 3600 // 60
     if hours:
-        return f"{hours}h{minutes:02d}m"
+        return f"{sign}{hours}h{minutes:02d}m"
     elif minutes:
-        return f"{minutes}m{whole_seconds % 60:02d}s"
+        return f"{sign}{minutes}m{whole_seconds % 60:02d}s"
     else:
-        return f"{whole_seconds}s"
+        return f"{sign}{whole_seconds}s"
 
 
 def short_hash(candidate_hash: str) -> str:
@@ -154,7 +156,7 @@ def worker_lines(worker: WorkerStatus, now_seconds: float) -> list[str]:
     last_write = (
         ""
         if worker.last_write_ts is None
-        else f", last write {duration_text(now_seconds - worker.last_write_ts)} ago"
+        else f", last write {duration_text(max(now_seconds - worker.last_write_ts, 0.0))} ago"
     )
     crashes = f", {worker.crash_count} crash(es)" if worker.crash_count else ""
     history = f"{worker.session_count} session(s){crashes}{last_write}"
@@ -162,11 +164,12 @@ def worker_lines(worker: WorkerStatus, now_seconds: float) -> list[str]:
     if task is None:
         return [f"{worker.agent:<10} idle; {history}"]
     else:
-        lease_age = duration_text(worker.lease_age_seconds or 0.0)
+        # A lease taken or renewed while the snapshot was being read is stamped after it.
+        lease_age = duration_text(max(worker.lease_age_seconds or 0.0, 0.0))
         heartbeat = (
             "no heartbeat yet"
             if worker.last_heartbeat_ts is None
-            else f"heartbeat {duration_text(now_seconds - worker.last_heartbeat_ts)} ago"
+            else f"heartbeat {duration_text(max(now_seconds - worker.last_heartbeat_ts, 0.0))} ago"
         )
         goal = textwrap.shorten(task.goal, GOAL_WIDTH, placeholder=" ...")
         return [

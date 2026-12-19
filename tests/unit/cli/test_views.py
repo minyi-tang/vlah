@@ -20,6 +20,7 @@ from tests.fixtures.runtime import (
 )
 from vlah.adapters.human.cli.human import CliHuman
 from vlah.cli import main
+from vlah.cli.views import duration_text, worker_lines
 from vlah.core.eval.api import EvalRequest
 from vlah.core.types.claims import Claim, EvidenceRef, render_claim
 from vlah.core.types.clock import FakeClock
@@ -28,7 +29,7 @@ from vlah.core.types.ids import ActorId
 from vlah.ports.human import HumanMessage
 from vlah.runtime.command import RUNS_DIRECTORY, write_report
 from vlah.runtime.herd import HerdRun, build_herd, events_on
-from vlah.runtime.status import read_status
+from vlah.runtime.status import TaskStatus, WorkerStatus, read_status
 
 pytestmark = pytest.mark.cli
 
@@ -234,3 +235,51 @@ def test_the_cli_human_reads_one_typed_line_per_reply() -> None:
         assert human.receive(FINISH_WAIT_SECONDS) == HumanMessage(
             sender="human", text="continue", timestamp_seconds=5.0
         )
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (-0.4, "0s"),
+        (-1.0, "-1s"),
+        (-1.2, "-1s"),
+        (-61.0, "-1m01s"),
+        (-3601.0, "-1h00m"),
+        (0.0, "0s"),
+        (59.9, "59s"),
+        (61.0, "1m01s"),
+        (3725.0, "1h02m"),
+    ],
+)
+def test_a_duration_just_below_zero_is_not_printed_as_hours(
+    seconds: float, text: str
+) -> None:
+    """int() of -1.2 is -1, and -1 // 3600 with -1 % 3600 // 60 printed -1h59m."""
+    assert duration_text(seconds) == text
+
+
+def test_a_lease_stamped_after_the_snapshot_is_zero_seconds_old() -> None:
+    """The snapshot takes its time before it reads the leases, so a lease taken or
+    renewed in between carries a later stamp (vlah status showed lease -1h59m)."""
+    snapshot_seconds = 1000.0
+    worker = WorkerStatus(
+        agent="worker-01",
+        is_compose=False,
+        task=TaskStatus(
+            id="t-00001",
+            kind="advance",
+            approach=TOY_APPROACH,
+            goal="Try a wider search.",
+            priority=1,
+            refs=(),
+        ),
+        lease_age_seconds=-1.2,
+        last_heartbeat_ts=snapshot_seconds + 1.2,
+        files_touched=(),
+        session_count=1,
+        crash_count=0,
+        last_write_ts=snapshot_seconds + 1.5,
+    )
+    first_line = worker_lines(worker, snapshot_seconds)[0]
+    assert "lease 0s, heartbeat 0s ago" in first_line
+    assert "last write 0s ago" in first_line
