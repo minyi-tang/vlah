@@ -133,6 +133,7 @@ Before you open a pull request, read [Pull requests in CONTRIBUTING.md](CONTRIBU
 5. Before you submit, reread the description as a reviewer who has not seen your session. If they couldn't tell what changed and why within 30 seconds, rewrite it.
 6. After creating the pull request, open it and check that the description renders: real line breaks rather than literal `\n`, and no leftover template comments.
 7. When later commits change the scope, update the title and description.
+8. Wait for a review of your latest commit before you merge or ask for a merge. Answer every comment in its thread: say what you changed, or why you disagree. Then resolve the thread. Never add the `review-waived` label yourself: ask the maintainer.
 
 For VLAH components, also:
 
@@ -146,6 +147,27 @@ Agents get these wrong most often:
 - **Unverified claims.** Name the commands you ran. Never write "all tests pass" unless you ran them, and say what you could not run.
 - **Hidden decisions.** List every assumption or choice the user didn't make explicitly under Open Questions.
 - **Filler.** Leave out praise, hype words, emoji headings, and closing summaries that repeat the sections above.
+
+## Code Review Rules
+
+These rules are for every reviewer: Copilot, Codex, other agents and people. Authors, go through them before you open a pull request.
+
+Report a problem when you can name the input, the timing or the failure that triggers it, and what goes wrong then. Read the code around the diff too, because many past bugs were in what a change left out. Skip formatting, naming, type hints and import order: lint checks them.
+
+Each rule comes from a kind of bug that has reached `main`, most frequent first. If you rank findings, a problem under any of these rules is a P1, and a break of one of the "Invariants that never bend" is a P0.
+
+1. **Restart, replay and undo.** The driver can die between any two writes, and an event can arrive twice. After `vlah run --resume`, do the queue, the leases, the workspaces and the Indexer still agree? When a merge is reverted or a dead end is reinstated, is everything it caused undone as well?
+2. **Tests that can fail.** For each new test, find the line of code whose removal turns it red. If there is none, the test checks nothing. A new test folder or marker needs a CI job that runs it and does not skip it.
+3. **Workers are not trusted.** A worker chooses its files, paths, links, git config, commit messages and tool arguments. Herd code must check these before it follows a link, runs a file or acts on an id. An error message must not tell a worker that a hidden file exists.
+4. **Shared state.** Find every thread and process that touches it. Reading a value and then acting on it has to be one `compare_and_set`, or happen under one lock.
+5. **One slow or failing item.** Nothing on the supervisor's loop or under a lock may wait for git, HTTP or a judge. One failing job must not stop the others. Every retry needs a pause and a limit.
+6. **A missing measurement is not a result.** A judge run can fail, return nothing, come from the cache or show no spread. None of these may become a score, a refutation or a reason to merge or revert.
+7. **Both sides of a rule.** Many rules exist twice: in the testbed's API and its client in `vlah/`, in the path rules and the code that writes the file, in the worker prompt and the tool that checks the answer, in a real adapter and the in-memory one. When a change touches one side, read the other.
+8. **Connected to something.** Each new field, parameter, setting or method needs a caller in production code, usually in `vlah/runtime/local_assembly.py` and `vlah/runtime/stack_assembly.py`. A setting that nothing reads is a bug.
+9. **The herd's own work.** Work by `worker-00`, tasks in the external pool and remeasure claims belong to the herd, not to a worker of the arm. Check what the change does to them in the arms B1, S1 and S2.
+10. **Other machines.** A path, a command or a library that exists on the author's machine may be missing on Linux, on macOS with Homebrew's Python, or in an installed wheel.
+
+If the pull request links a design doc, compare the two. Report where the code does something else, and every failure mode in the design that has no code or no test.
 
 ## Don't
 

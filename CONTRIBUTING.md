@@ -113,4 +113,14 @@ It never says why the change is needed or how it behaves. It lists files instead
 
 ### Keep it current
 
-If later commits change what the pull request does, update the title and description to match. Reply to review comments in the review threads, not by editing the description.
+If later commits change what the pull request does, update the title and description to match.
+
+### Review
+
+GitHub Copilot and Codex review pull requests by the [Code Review Rules](AGENTS.md#code-review-rules) in AGENTS.md. Copilot starts when a pull request opens and again after every push. Codex starts when it opens.
+
+- **Wait for a review of your latest commit.** The `independent-review` check waits up to 20 minutes for one by Copilot, Codex or a collaborator who is not the author.
+- **Answer every comment in its thread.** Say what you changed, or why you disagree. Then resolve the thread. Don't answer by editing the description.
+- **Ask again if no review came.** Comment `@codex review`, or run `gh pr edit <number> --add-reviewer @copilot`. Then run the check again.
+
+If no reviewer is available, the maintainer can skip the review for one pull request with the `review-waived` label.
