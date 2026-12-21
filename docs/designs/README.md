@@ -22,7 +22,7 @@ A mechanical change, such as a rename across many files, can go without one. The
 
 1. Copy [TEMPLATE.md](TEMPLATE.md) to `docs/designs/<date>-<name>.md`, for example `2026-12-21-review-guardrails.md`. The date is the day you start. Dates instead of numbers let several agents write designs at once without a clash.
 2. Write it before the code. Finding out that the idea is wrong costs minutes at this point and days later.
-3. Fill in every section in plain words. Aim for one to two pages. If it needs more, it is probably two designs.
+3. Fill in every section in plain words. Aim for one to two pages. If it needs more, it is probably two designs. pre-commit checks the file's name, its status line, and that every section has text.
 4. Link it under **Design** in the description of every pull request that builds it. One design can cover several pull requests. It can land before the code or together with it.
 5. Add one row to [the decision log](../DECISIONS.md) that links to it. The reasoning stays in the design doc.
 
