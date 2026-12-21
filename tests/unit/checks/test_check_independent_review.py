@@ -85,11 +85,13 @@ def test_only_an_independent_review_of_the_latest_commit_counts(
     assert progress == ReviewProgress(reviewers=frozenset(reviewers))
 
 
-def test_an_approval_settles_an_earlier_request_for_changes() -> None:
+def test_an_approval_or_a_new_commit_settles_a_request_for_changes() -> None:
     """A mere comment does not: the collaborator may still be waiting for a fix."""
 
-    def colleague(state: str) -> GitHubReview:
-        return review("colleague", association="COLLABORATOR", state=state)
+    def colleague(state: str, commit: str = HEAD) -> GitHubReview:
+        return review(
+            "colleague", association="COLLABORATOR", state=state, commit=commit
+        )
 
     objection, comment = colleague("CHANGES_REQUESTED"), colleague("COMMENTED")
     after_comment = read_progress(PULL_REQUEST, [objection, comment], [], [])
@@ -97,6 +99,9 @@ def test_an_approval_settles_an_earlier_request_for_changes() -> None:
     approval = colleague("APPROVED")
     after_approval = read_progress(PULL_REQUEST, [objection, approval], [], [])
     assert after_approval == ReviewProgress(reviewers=frozenset({"colleague"}))
+    older_objection = colleague("CHANGES_REQUESTED", commit=OLDER)
+    after_push = read_progress(PULL_REQUEST, [older_objection], [], [])
+    assert after_push == ReviewProgress()
 
 
 @pytest.mark.parametrize(

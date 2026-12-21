@@ -3,8 +3,13 @@
 
 Copilot, Codex and collaborators count. The author's own review does not, and neither
 does a review of an older commit. The check passes once there is such a review and no
-reviewer is still at work. It fails when the wait is over without one. The maintainer
-can skip it for one pull request with the review-waived label.
+reviewer is still at work. When the wait is over, one finished review is enough, so
+that a reviewer that is stuck does not hold up every merge. Without any it fails.
+
+What Copilot and Codex think of the change does not matter here: their comments are
+answered in the threads. When a collaborator requests changes, the check fails until
+they approve or a new commit is pushed. The maintainer can skip the check for one
+pull request with the review-waived label.
 
 .github/workflows/independent-review.yml runs this. It reads GitHub through gh.
 """
@@ -205,7 +210,8 @@ def explain_missing_review(pull_request: PullRequest, progress: ReviewProgress) 
     commit = pull_request.head_commit[:7]
     if progress.objectors:
         return (
-            f"{' and '.join(sorted(progress.objectors))} asked for changes on {commit}."
+            f"{' and '.join(sorted(progress.objectors))} asked for changes on {commit}. "
+            "Push a fix, or ask them to approve and run this check again."
         )
     elif progress.reviewers:
         return ""
