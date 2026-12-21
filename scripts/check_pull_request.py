@@ -54,9 +54,8 @@ TRUSTED_CORE_PREFIXES = (
     "testbed/sandbox/",
 )
 SOURCE_PREFIXES = ("vlah/", "testbed/", "ui/src/", "scripts/", "deploy/")
-NOT_SOURCE_SUFFIXES = (".md", ".json", ".lock", ".css", ".svg")
-# Chosen by replaying the first 116 merged pull requests: these limits ask for a design
-# on 17 of the last 45, and on none of the 11 small bug fixes among them.
+NOT_SOURCE_SUFFIXES = (".md", ".json", ".lock", ".css", ".svg", ".test.ts")
+# docs/designs/2026-12-21-review-guardrails.md says how these limits were chosen.
 TRUSTED_CORE_LINE_LIMIT = 100
 SOURCE_LINE_LIMIT = 400
 

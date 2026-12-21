@@ -108,6 +108,7 @@ def test_description_needs_text_in_every_required_section(
                 changed("tests/unit/queue/test_queue.py", SOURCE_LINE_LIMIT),
                 changed("docs/spec/README.md", SOURCE_LINE_LIMIT),
                 changed("ui/src/city.css", SOURCE_LINE_LIMIT),
+                changed("ui/src/replay.test.ts", SOURCE_LINE_LIMIT),
             ),
             0,
         ),
