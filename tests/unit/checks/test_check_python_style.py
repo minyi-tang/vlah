@@ -24,22 +24,28 @@ def test_backticks_are_reported_in_comments_and_docstrings_only(
 
 
 @pytest.mark.parametrize(
-    ("comment", "is_explained"),
+    ("comment", "is_allowed"),
     [
         ("# noqa: BLE001 - the caller retries", True),
         ("# noqa: BLE001", False),
         ("# type: ignore[misc]", False),
         ("# ruff: noqa: F401", False),
+        ("# pyright: ignore[reportPrivateUsage]", False),
+        ("# pyright: ignore[reportPrivateUsage] - there is none to call", True),
+        # pyright rejects a reason in a comment for the whole file.
         ("# pyright: basic", False),
+        ("# pyright: strict, reportPrivateUsage=false", False),
+        ("# pyright: strict", True),
+        ("# pyright: reportPrivateUsage=true", True),
         # Only a mention, so there is nothing to explain.
         ("# the noqa above covers both", True),
     ],
 )
 def test_a_comment_that_switches_a_check_off_gives_a_reason(
-    comment: str, is_explained: bool
+    comment: str, is_allowed: bool
 ) -> None:
     violations = check_source(f"score = 1  {comment}\n", is_product=False)
-    assert (violations == []) is is_explained
+    assert (violations == []) is is_allowed
 
 
 @pytest.mark.parametrize(
@@ -50,6 +56,9 @@ def test_a_comment_that_switches_a_check_off_gives_a_reason(
         "self.cfg = load()\n",
         "for c in candidates: ...\n",
         "with open(path) as fn: ...\n",
+        "import pathlib as cfg\n",
+        "from pathlib import Path as res\n",
+        "match task:\n    case str() as c: ...\n",
         "def judge(*args: int) -> None: ...\n",
         "del leases[agent]\n",
         "hasattr(store, 'path')\n",
@@ -64,6 +73,7 @@ def test_product_code_has_stricter_rules_than_tests(source: str) -> None:
 def test_reading_a_wrong_name_or_a_computed_attribute_is_allowed() -> None:
     """Another library's parameter or attribute keeps the name that library gave it."""
     source = (
-        "client.run(cmd=command, args=options)\nparser.args\ngetattr(store, name)\n"
+        "from library import cmd\nclient.run(cmd=command, args=options)\n"
+        "parser.args\ngetattr(store, name)\n"
     )
     assert check_source(source, is_product=True) == []

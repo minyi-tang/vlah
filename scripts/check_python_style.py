@@ -25,7 +25,22 @@ PRODUCT_DIRECTORY = "vlah"
 BACKTICK_PATTERN = re.compile(r"(?<!`)`{1,2}(?!`)")
 # Such as noqa: BLE001 - the caller retries. The dash and the reason are what is missing.
 UNEXPLAINED_SUPPRESSION_PATTERN = re.compile(
-    r"#\s*(?:(?:(?:ruff|flake8):\s*)?noqa|type:\s*ignore|pyright:)(?!.* - \w)"
+    r"#\s*(?:(?:(?:ruff|flake8):\s*)?noqa|(?:type|pyright):\s*ignore)(?!.* - \w)"
+)
+# pyright accepts no reason in a comment that sets the rules for a whole file.
+RELAXED_FILE_PATTERN = re.compile(
+    r"#\s*pyright:(?!\s*ignore)"
+    r".*(?:\b(?:basic|standard)\b|=\s*(?:false|none|warning|information))"
+)
+SUPPRESSION_RULES = (
+    (
+        UNEXPLAINED_SUPPRESSION_PATTERN,
+        "say why this check is off, after the code: BLE001 - the reason",
+    ),
+    (
+        RELAXED_FILE_PATTERN,
+        "relax pyright in pyproject.toml, with a comment that says why",
+    ),
 )
 # The guide lists more. key, data, item, info, n, seq, budget and timeout are left out:
 # each is also a field or a parameter of an external contract, which keeps its name.
@@ -49,13 +64,11 @@ def find_comment_lines(source: str, pattern: re.Pattern[str]) -> set[int]:
     }
 
 
-def find_unexplained_suppressions(source: str) -> list[Violation]:
+def find_suppressions(source: str) -> list[Violation]:
     return [
-        Violation(
-            line_number=line_number,
-            message="say why this check is off, after the code: BLE001 - the reason",
-        )
-        for line_number in find_comment_lines(source, UNEXPLAINED_SUPPRESSION_PATTERN)
+        Violation(line_number=line_number, message=message)
+        for pattern, message in SUPPRESSION_RULES
+        for line_number in find_comment_lines(source, pattern)
     ]
 
 
@@ -87,16 +100,18 @@ def find_backticks(source: str, tree: ast.Module) -> list[Violation]:
 
 
 def bound_name(node: ast.AST) -> str | None:
-    """The name this node introduces: a parameter, variable, attribute or definition."""
+    """The name this node introduces, or None when it introduces none."""
     if isinstance(node, ast.arg):
         return node.arg
     elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
         return node.id
     elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
         return node.attr
+    elif isinstance(node, ast.alias):
+        return node.asname
     elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
         return node.name
-    elif isinstance(node, ast.ExceptHandler):
+    elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
         return node.name
     else:
         return None
@@ -115,7 +130,11 @@ def is_attribute_probe(node: ast.AST) -> bool:
 def find_product_violations(tree: ast.Module) -> list[Violation]:
     violations: list[Violation] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.stmt | ast.expr | ast.arg | ast.ExceptHandler):
+        # The other nodes, such as an operator, have no line number and bind no name.
+        if not isinstance(
+            node,
+            ast.stmt | ast.expr | ast.arg | ast.alias | ast.pattern | ast.ExceptHandler,
+        ):
             continue
         elif (name := bound_name(node)) in WRONG_NAMES:
             message = f"{name} does not say what it is; use a full word for the unit"
@@ -131,7 +150,7 @@ def find_product_violations(tree: ast.Module) -> list[Violation]:
 
 def check_source(source: str, *, is_product: bool) -> list[Violation]:
     tree = ast.parse(source)
-    violations = find_backticks(source, tree) + find_unexplained_suppressions(source)
+    violations = find_backticks(source, tree) + find_suppressions(source)
     if is_product:
         violations.extend(find_product_violations(tree))
     else:
