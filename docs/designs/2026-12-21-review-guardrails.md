@@ -74,7 +74,8 @@ Rules of the coding style move into ruff where ruff has them. Two scripts cover 
 ## Failure modes
 
 - **No review arrives**, because Copilot's credits are used up or GitHub is slow. The check fails after its waiting time. Running it again, asking the other reviewer, a review by a collaborator or the `review-waived` label gets the pull request moving.
-- **A reviewer is wrong.** The author says why in the thread and resolves it. No reviewer's opinion blocks a merge, only an unanswered comment.
+- **One reviewer gets stuck.** Once the waiting time is over, the other one's finished review is enough.
+- **A reviewer is wrong.** The author says why in the thread and resolves it. What Copilot or Codex thinks never blocks a merge, only an unanswered comment does. A person is different: when a collaborator requests changes, the check fails until they approve or a new commit is pushed.
 - **A design doc is written to satisfy the check.** The check sees only that every section has text. The review rules ask the reviewer to compare the design with the code.
 - **A pull request changes the rules it is judged by.** Copilot reads `AGENTS.md` from the pull request's own branch. The change is visible in the diff, and those files belong to the maintainers.
 - **A check itself is broken.** The two labels skip the design rule and the review rule. For anything else the maintainer removes the check from the required list.
@@ -100,7 +101,7 @@ None of this touches the running herd, so the invariants in `AGENTS.md` are unaf
 
 1. Design docs and the pull request check.
 2. The lint rules.
-3. The review rules and the `independent-review` check. Copilot is switched on with a repository ruleset. Codex has to be connected by the maintainer.
+3. The review rules and the `independent-review` check. Copilot is switched on with a repository ruleset. Codex was already connected and starts when someone comments `@codex review`. The maintainer can have it start by itself in Codex's settings.
 4. Lint for the workflow files.
 5. The maintainer makes `pull-request` and `independent-review` required on `main` and turns on "Require conversation resolution before merging". Until then both checks report without blocking.
 
