@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 from dataclasses import dataclass, replace
 from pathlib import Path
 from random import Random
@@ -32,7 +33,7 @@ from vlah.runtime.map_scripts import SandboxedScriptRunner
 from vlah.runtime.testbed_assembly import TestbedAssembly as ArmAssembly
 from vlah.runtime.testbed_problem import SLOW_ADAPTER
 from vlah.runtime.testbed_sandbox import TestbedSandbox as WorkerSandbox
-from vlah.runtime.testbed_sandbox import stage_worker_runtime
+from vlah.runtime.testbed_sandbox import linked_library_names, stage_worker_runtime
 from vlah.runtime.testbed_workers import TestbedHarness as WorkerHarness
 
 pytestmark = pytest.mark.runtime
@@ -234,6 +235,69 @@ def test_worker_cannot_plant_git_settings_the_driver_would_run(tmp_path: Path) -
         "move git directory",
         "move target",
     ]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is a macOS boundary")
+def test_worker_can_load_the_libraries_its_interpreter_links_to(tmp_path: Path) -> None:
+    """With Homebrew's Python every session died at import ssl: that Python loads
+    OpenSSL, SQLite and xz from other Homebrew packages, which the worker could not
+    read."""
+    worker = tmp_path / "worker"
+    worker.mkdir()
+    sandbox = WorkerSandbox(
+        clock=FakeClock(),
+        work_directory=tmp_path / "egress",
+        worker_runtime=stage_worker_runtime(tmp_path / "worker-runtime"),
+    )
+    try:
+        wrapped = sandbox.wrap(
+            ActorId("worker-01"),
+            (sys.executable, "-c", "import lzma, sqlite3, ssl"),
+            {
+                "PATH": os.environ["PATH"],
+                "VLAH_SANDBOX": str(worker),
+                "HOME": str(worker / ".home"),
+                "TMPDIR": str(worker / ".tmp"),
+            },
+            EgressPolicy(),
+        )
+        completed = subprocess.run(
+            wrapped.argv,
+            env=wrapped.env,
+            cwd=worker,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        sandbox.close()
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mach-O is the macOS format")
+def test_linked_library_names_are_the_ones_otool_lists() -> None:
+    """The sandbox reads a binary's load commands itself to find the libraries to
+    allow; otool is the system's reader of the same commands. /bin/ls is a universal
+    binary and the interpreter's files are single-architecture ones."""
+    binaries = [
+        Path("/bin/ls"),
+        Path(sys.executable).resolve(),
+        *(Path(sysconfig.get_path("stdlib")) / "lib-dynload").glob("*.so"),
+    ]
+    for binary in binaries:
+        listing = subprocess.run(
+            ["otool", "-arch", "all", "-L", str(binary)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        listed = {
+            line.strip().rsplit(" (compatibility", 1)[0]
+            for line in listing.splitlines()
+            if line.startswith("\t")
+        }
+        assert linked_library_names(binary) == listed, binary
 
 
 @pytest.mark.parametrize("layer", ["none", "linux-namespaces"])
