@@ -59,6 +59,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-packages
+      # Ubuntu 24.04 keeps unprivileged processes out of user namespaces, which the
+      # worker sandbox's second layer on Linux needs (#94). Without this the tests
+      # of that layer skip.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Default selection is `-m "not slow"` (pyproject). Testbed tests run in their own job.
       - run: uv run pytest --ignore=tests/testbed --cov --cov-report=
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
