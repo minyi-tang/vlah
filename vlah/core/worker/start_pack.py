@@ -1,6 +1,7 @@
 """The start pack a worker session begins from: CONTEXT.md, composed by arm (D58, D77).
 
-Every arm gets the task, spec.md and the charter's readable parts. Then:
+Every arm gets the task, when the run ends (where the runtime says), spec.md and
+the charter's readable parts. Then:
 - B0 (spec_notes): the agent's own claims, as its notes;
 - B1 (spec_own_claims): the agent's own claims;
 - S1 (spec_own_claims_scores): its own claims and the score table of every candidate;
@@ -10,6 +11,7 @@ Every arm gets the task, spec.md and the charter's readable parts. Then:
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import yaml
 
@@ -38,6 +40,8 @@ class ContextSources:
     indexer: Indexer
     arm: ArmConfig
     params: Params
+    # The run's time limit as epoch seconds; None leaves the section out.
+    run_ends_at_seconds: float | None = None
 
 
 def render_context(sections: tuple[Section, ...]) -> str:
@@ -67,6 +71,28 @@ def task_section(task: Task) -> Section:
     else:
         pass
     return Section(heading="Your task", body="\n".join(lines))
+
+
+def clock_time_text(epoch_seconds: float) -> str:
+    """A time a session can compare with `date -u`."""
+    return datetime.fromtimestamp(epoch_seconds, tz=UTC).strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
+
+
+def run_end_section(run_ends_at_seconds: float) -> Section:
+    """The run's own limit: the charter's is the problem's, and may be far longer."""
+    ends_at = clock_time_text(run_ends_at_seconds)
+    return Section(
+        heading="When the run ends",
+        body=(
+            f"This run ends at {ends_at}; `date -u` shows the time now. Any time "
+            "limit in the charter below is the problem's, not this run's. A session "
+            "still running at the end is stopped without warning, and whatever it "
+            "has not written to the blackboard is lost. Plan long experiments "
+            "around that time, and write your claim before it."
+        ),
+    )
 
 
 def problem_sections(blackboard: Blackboard) -> tuple[Section, ...]:
@@ -136,7 +162,12 @@ def build_start_pack(
 ) -> tuple[StartPack, int]:
     """The start pack, and the cursor to use next time (it moves only in S2)."""
     blackboard = sources.blackboard
-    sections = [task_section(task), *problem_sections(blackboard)]
+    sections = [task_section(task)]
+    if sources.run_ends_at_seconds is not None:
+        sections.append(run_end_section(sources.run_ends_at_seconds))
+    else:
+        pass
+    sections.extend(problem_sections(blackboard))
     composition = sources.arm.context_composition
     next_cursor = cursor
     if composition == "spec_notes":

@@ -1,5 +1,6 @@
 """The start pack by arm follows the D58 table; arms differ only in what they share."""
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -89,3 +90,18 @@ def test_each_arm_gets_its_start_pack(tmp_path: Path, arm: ArmName) -> None:
     )
     assert ("news since 3" in context and "Digest text." in context) is (arm == "S2")
     assert cursor == (10 if arm == "S2" else 3), "only S2 moves the diff cursor"
+
+
+def test_the_start_pack_says_when_the_run_ends(tmp_path: Path) -> None:
+    """The run's own limit, as a clock time, before the charter's (#201)."""
+    worker = make_worker_harness(tmp_path, PRESETS["S2"], {}, "none")
+    worker.blackboard.write(
+        ActorId("human"), {"charter/constraints.md": b"days: 1"}, "c"
+    )
+    sources = dataclasses.replace(worker.deps.context, run_ends_at_seconds=1800.0)
+    start_pack, _ = build_start_pack(WORKER, TASK, sources, 0)
+    context = start_pack.files["CONTEXT.md"]
+    headings = [line[3:] for line in context.splitlines() if line.startswith("## ")]
+    assert headings[:3] == ["Your task", "When the run ends", "spec.md"]
+    assert "This run ends at 1970-01-01 00:30:00 UTC" in context
+    assert "stopped without warning" in context
