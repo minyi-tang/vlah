@@ -133,7 +133,7 @@ Before you open a pull request, read [Pull requests in CONTRIBUTING.md](CONTRIBU
 5. Before you submit, reread the description as a reviewer who has not seen your session. If they couldn't tell what changed and why within 30 seconds, rewrite it.
 6. After creating the pull request, open it and check that the description renders: real line breaks rather than literal `\n`, and no leftover template comments.
 7. When later commits change the scope, update the title and description.
-8. Comment `@codex review` once the pull request is open; Copilot starts by itself. Wait for a review of your latest commit before you merge or ask for a merge. Answer every comment in its thread: say what you changed, or why you disagree. Then resolve the thread. Never add the `review-waived` label yourself: ask the maintainer.
+8. Comment `@codex review` once the pull request is open; Copilot starts by itself. Wait for a review of your latest commit before you merge or ask for a merge. Answer every comment in its thread: say what you changed, or why you disagree. Then resolve the thread. Never merge over a person's request for changes, and never add the `review-waived` label yourself: ask the maintainer.
 
 For VLAH components, also:
 

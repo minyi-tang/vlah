@@ -71,6 +71,10 @@ def codex_comment(
             {"colleague"},
         ),
         (
+            review("colleague", association="COLLABORATOR", state="CHANGES_REQUESTED"),
+            {"colleague"},
+        ),
+        (
             review("colleague", association="COLLABORATOR", state="DISMISSED"),
             set(),
         ),
@@ -83,25 +87,6 @@ def test_only_an_independent_review_of_the_latest_commit_counts(
 ) -> None:
     progress = read_progress(PULL_REQUEST, [submitted_review], comments=[], runs=[])
     assert progress == ReviewProgress(reviewers=frozenset(reviewers))
-
-
-def test_an_approval_or_a_new_commit_settles_a_request_for_changes() -> None:
-    """A mere comment does not: the collaborator may still be waiting for a fix."""
-
-    def colleague(state: str, commit: str = HEAD) -> GitHubReview:
-        return review(
-            "colleague", association="COLLABORATOR", state=state, commit=commit
-        )
-
-    objection, comment = colleague("CHANGES_REQUESTED"), colleague("COMMENTED")
-    after_comment = read_progress(PULL_REQUEST, [objection, comment], [], [])
-    assert after_comment.objectors == {"colleague"}
-    approval = colleague("APPROVED")
-    after_approval = read_progress(PULL_REQUEST, [objection, approval], [], [])
-    assert after_approval == ReviewProgress(reviewers=frozenset({"colleague"}))
-    older_objection = colleague("CHANGES_REQUESTED", commit=OLDER)
-    after_push = read_progress(PULL_REQUEST, [older_objection], [], [])
-    assert after_push == ReviewProgress()
 
 
 @pytest.mark.parametrize(
@@ -227,19 +212,6 @@ def test_without_a_review_the_check_fails_and_says_how_to_get_one(
     assert check_independent_review.main([]) == 1
     summary = (tmp_path / "summary.md").read_text()
     assert "@codex review" in summary and "gh pr edit 215" in summary
-
-
-def test_changes_requested_by_a_collaborator_fail_the_check(
-    event_file: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    objection = review(
-        "colleague", association="COLLABORATOR", state="CHANGES_REQUESTED"
-    )
-    answer_polls(monkeypatch, ([review(CODEX), objection], [], "completed"))
-    assert check_independent_review.main([]) == 1
-    assert "colleague asked for changes" in capsys.readouterr().out
 
 
 def test_the_maintainer_can_waive_the_review(

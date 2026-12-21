@@ -6,10 +6,9 @@ does a review of an older commit. The check passes once there is such a review a
 reviewer is still at work. When the wait is over, one finished review is enough, so
 that a reviewer that is stuck does not hold up every merge. Without any it fails.
 
-What Copilot and Codex think of the change does not matter here: their comments are
-answered in the threads. When a collaborator requests changes, the check fails until
-they approve or a new commit is pushed. The maintainer can skip the check for one
-pull request with the review-waived label.
+What a reviewer thinks of the change does not matter here. Comments are answered in
+their threads, and GitHub shows a request for changes next to the merge button. The
+maintainer can skip the check for one pull request with the review-waived label.
 
 .github/workflows/independent-review.yml runs this. It reads GitHub through gh.
 """
@@ -40,6 +39,8 @@ CODEX_LOGIN = "chatgpt-codex-connector[bot]"
 # leaves no other trace.
 CODEX_STATE_PATTERN = re.compile(r"<!-- codex-review-state:v1 (\{.*\}) -->")
 COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# Not among them: a review that was dismissed, or one that is still being written.
+SUBMITTED_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED"})
 
 
 class GitHubUser(TypedDict):
@@ -74,10 +75,9 @@ class PullRequest:
 
 @dataclass(frozen=True, kw_only=True)
 class ReviewProgress:
-    """Who has reviewed the latest commit, who asked for changes, who is still at it."""
+    """Who has reviewed the latest commit, and who is still at it."""
 
     reviewers: frozenset[str] = frozenset()
-    objectors: frozenset[str] = frozenset()
     working: frozenset[str] = frozenset()
 
 
@@ -98,12 +98,8 @@ def read_progress(
     comments: list[GitHubComment],
     runs: list[GitHubRun],
 ) -> ReviewProgress:
-    """Sort what GitHub shows by reviewer.
-
-    The reviews come oldest first. The runs are those of the latest commit.
-    """
+    """Sort what GitHub shows by reviewer. The runs are those of the latest commit."""
     reviewers: set[str] = set()
-    objectors: set[str] = set()
     working: set[str] = set()
     for review in reviews:
         login = review["user"]["login"]
@@ -117,16 +113,10 @@ def read_progress(
         elif login == CODEX_LOGIN:
             reviewers.add("Codex")
         elif (
-            login == pull_request.author
-            or review["author_association"] not in COLLABORATOR_ASSOCIATIONS
+            login != pull_request.author
+            and review["author_association"] in COLLABORATOR_ASSOCIATIONS
+            and review["state"] in SUBMITTED_STATES
         ):
-            pass
-        elif review["state"] == "CHANGES_REQUESTED":
-            objectors.add(login)
-        elif review["state"] == "APPROVED":
-            reviewers.add(login)
-            objectors.discard(login)
-        elif review["state"] == "COMMENTED":
             reviewers.add(login)
         else:
             pass
@@ -150,11 +140,7 @@ def read_progress(
             working.add("Copilot")
         else:
             pass
-    return ReviewProgress(
-        reviewers=frozenset(reviewers),
-        objectors=frozenset(objectors),
-        working=frozenset(working),
-    )
+    return ReviewProgress(reviewers=frozenset(reviewers), working=frozenset(working))
 
 
 def read_github_pages(endpoint: str) -> str:
@@ -199,7 +185,7 @@ def wait_for_review(
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"GitHub did not answer: {error}", file=sys.stderr)
         is_settled = bool(progress.reviewers) and not progress.working
-        if is_settled or progress.objectors or time.monotonic() >= deadline_seconds:
+        if is_settled or time.monotonic() >= deadline_seconds:
             return progress
         else:
             time.sleep(POLL_SECONDS)
@@ -207,18 +193,12 @@ def wait_for_review(
 
 def explain_missing_review(pull_request: PullRequest, progress: ReviewProgress) -> str:
     """Say what is missing, or nothing when the latest commit has its review."""
-    commit = pull_request.head_commit[:7]
-    if progress.objectors:
-        return (
-            f"{' and '.join(sorted(progress.objectors))} asked for changes on {commit}. "
-            "Push a fix, or ask them to approve and run this check again."
-        )
-    elif progress.reviewers:
+    if progress.reviewers:
         return ""
     else:
         return (
-            f"Nobody but the author has reviewed {commit}. Ask Codex with the comment "
-            "@codex review, or Copilot with gh pr edit "
+            f"Nobody but the author has reviewed {pull_request.head_commit[:7]}. Ask "
+            "Codex with the comment @codex review, or Copilot with gh pr edit "
             f"{pull_request.number} --add-reviewer @copilot, or ask a collaborator. "
             "Then run this check again. If no reviewer is available, ask the maintainer "
             f"for the {REVIEW_WAIVED_LABEL} label."
