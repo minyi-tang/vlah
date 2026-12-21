@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# A pull request's older runs are cancelled when it gets a new commit. A run on main
+# is never cancelled: each commit there has a group of its own, so every merge ends
+# with a finished run even when merges land close together.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   distributions:
@@ -59,6 +62,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-packages
+      # Ubuntu 24.04 keeps unprivileged processes out of user namespaces, which the
+      # worker sandbox's second layer on Linux needs (#94). Without this the tests
+      # of that layer skip.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Default selection is `-m "not slow"` (pyproject). Testbed tests run in their own job.
       - run: uv run pytest --ignore=tests/testbed --cov --cov-report=
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -67,6 +75,36 @@ jobs:
           path: .coverage.test-*
           include-hidden-files: true
           if-no-files-found: error
+
+  # The default selection again on macOS, testbed tests included. There a worker
+  # runs under sandbox-exec, which several tests replace with a passthrough on
+  # Linux, so the macOS sandbox profile is exercised only here. One Python version
+  # keeps the job short.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-packages
+      - run: uv run pytest
+      # Homebrew's Python loads OpenSSL, SQLite and xz from other Homebrew packages,
+      # outside the folders a testbed worker may read. The Python above carries its own
+      # copies, so only this step shows whether such a worker still starts (#205).
+      - name: Run the testbed worker tests on Homebrew's Python
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          UV_PROJECT_ENVIRONMENT: .venv-homebrew
+        run: |
+          brew list python@3.13 >/dev/null 2>&1 || brew install python@3.13
+          uv sync --locked --all-packages --python "$(brew --prefix python@3.13)/bin/python3.13"
+          # The tests below prove something only while this Python takes OpenSSL from
+          # another package; if that stops being so, fail here, not pass for nothing.
+          otool -L "$(.venv-homebrew/bin/python -c 'import _ssl; print(_ssl.__file__)')" | grep "$(brew --prefix)/opt/openssl"
+          .venv-homebrew/bin/python -m pytest tests/unit/runtime/test_testbed_sandbox.py tests/unit/runtime/test_testbed_arm.py
 
   # Filled in by the testbed agents (issue #10): TB section 11.9 scripted self-checks, no LLM.
   testbed-selfcheck:
@@ -171,6 +209,30 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+
+  # The tests marked slow, on both systems. tests/e2e drives a scripted herd through
+  # `vlah run` with the local executor and the host's own sandbox, the path a
+  # user's dry run takes; the executor's real-time check runs here too. The slow
+  # tests that need a model CLI or hidden testbed material skip.
+  slow:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-packages
+      # Without this an Ubuntu runner cannot enforce the worker sandbox (#94), and
+      # the run would fall back to --unsafe-no-sandbox.
+      - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run pytest -m slow
 
   # Guardrail for issue #10: hidden testbed material must never be committed.
   no-hidden-material:
