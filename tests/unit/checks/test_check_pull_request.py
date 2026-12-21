@@ -82,6 +82,8 @@ def pull_request(
             DESCRIPTION.replace("Why.", "Why. <!-- What"),
             ["Modifications", "Testing"],
         ),
+        # GitHub's web page saves a description with Windows line endings.
+        (DESCRIPTION.replace("\n", "\r\n"), []),
         # An agent passed the description through a shell that kept \n as two characters.
         (DESCRIPTION.replace("\n", "\\n"), ["Motivation", "Modifications", "Testing"]),
     ],

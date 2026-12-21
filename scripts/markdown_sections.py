@@ -28,7 +28,9 @@ def read_sections(markdown: str) -> dict[str, str]:
 
     A heading inside a fenced code block is an example, not a section.
     """
-    visible_text = CODE_OR_COMMENT_PATTERN.sub(show_code_or_comment, markdown)
+    visible_text = CODE_OR_COMMENT_PATTERN.sub(
+        show_code_or_comment, markdown.replace("\r\n", "\n")
+    )
     # What stands before the first heading, then each heading followed by its text.
     parts = SECTION_PATTERN.split(visible_text)
     sections: dict[str, str] = {}
