@@ -6,6 +6,8 @@ sequence order, so a rebuild from the repository equals the incremental state.
 Rules applied on replay:
 - a status change must pass the D9 table (check_transition); a worker confirming a
   dead end must not be its author;
+- an executor stub is never confirmed, by any role: it records a session that ended
+  without a claim, not something that was tried and failed (D77);
 - D34 priority: a role cannot overturn a status set by a strictly higher-priority
   role; a human can overturn anything. A reinstated event, and a human lift out
   of refuted or quarantined, hand the claim back to the roles that normally advance
@@ -49,6 +51,9 @@ CANDIDATE_POINTER = re.compile(r"candidates/(?P<hash>[0-9a-f]+)/")
 LINEAGE_FILE = re.compile(r"candidates/(?P<hash>[0-9a-f]+)/lineage\.json")
 APPROACH_FILE = re.compile(r"approaches/(?P<id>[^/]+)\.md")
 UNKNOWN_STATUS = "unknown"
+# The tag on the dead end an executor writes for a session that ended without a
+# claim (D77). The executor adapters own the literal; core cannot import them.
+STUB_TAG = "stub"
 
 
 @dataclass(kw_only=True)
@@ -71,6 +76,11 @@ class ApproachRecord:
     status: str
     set_by_role: Role | None = None
     history: list[StatusChange] = field(default_factory=list[StatusChange])
+
+
+def is_stub(claim: Claim) -> bool:
+    """Whether the claim is an executor stub: an interrupted session, not a finding."""
+    return claim.type == "dead_end" and STUB_TAG in claim.tags
 
 
 def may_refute(subject: Subject, role: Role) -> bool:
@@ -226,6 +236,11 @@ class ReplayState:
                     logger.info(
                         f"ignored {event.local_id}: {record.set_by_role} set "
                         f"{record.claim.id}, which outranks {event.role} (D34)"
+                    )
+                elif new_status == "confirmed" and is_stub(record.claim):
+                    logger.info(
+                        f"ignored {event.local_id}: {record.claim.id} is a stub for "
+                        "an interrupted session, with nothing to confirm (D77)"
                     )
                 elif (
                     subject == "dead_end"

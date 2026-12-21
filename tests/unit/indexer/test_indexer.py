@@ -5,11 +5,13 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
 from tests.fixtures.herd import TOY_PUSH_TOKEN, MemoryMirrorStores
 from tests.fixtures.indexer import (
+    APPROACH,
     CRITIC,
     EVAL,
     HUMAN,
@@ -17,6 +19,7 @@ from tests.fixtures.indexer import (
     IndexerHarness,
     make_indexer,
 )
+from vlah.adapters.executor.local.traces import EndedSession, SessionLogs, stub_claim
 from vlah.adapters.memory.model import MemoryModel
 from vlah.adapters.memory.store import MemoryVectorIndex, MemoryVersionedStore
 from vlah.arms.config import PRESETS
@@ -24,10 +27,12 @@ from vlah.core.blackboard.api import MergedCommit, WriteReceipt
 from vlah.core.blackboard.blackboard import StoreBlackboard
 from vlah.core.indexer.api import WorkingSet
 from vlah.core.indexer.indexer import INDEXER, StoreIndexer
-from vlah.core.types.claims import EvidenceRef
+from vlah.core.types.claims import EvidenceRef, render_claim
 from vlah.core.types.clock import FakeClock
 from vlah.core.types.ids import ActorId
 from vlah.core.types.params import Params
+from vlah.core.types.tasks import Task
+from vlah.ports.executor import ExitInfo
 from vlah.ports.store import VectorHit
 
 pytestmark = pytest.mark.indexer
@@ -41,6 +46,24 @@ VERIFIED = f"verified:{TOP_LEVEL}"
 FAST = "verified:fast"
 QUERY = "caching misses"
 YIELD_COUNT = 20
+# The sessions the herd stopped in run r-autocorr-1 (2026-12-18), each of which left
+# only the executor's stub: one stopped by an interrupt, five at the time limit. Six
+# of that run's nine worker claims were these.
+INTERRUPTED = "stopped by interrupt i-worker-01-rebase-overlap-6"
+AT_THE_TIME_LIMIT = "killed by the herd"
+STOPPED_SESSIONS: tuple[tuple[ActorId, str, str], ...] = (
+    (ActorId("worker-01"), "t-00008", INTERRUPTED),
+    (ActorId("worker-01"), "t-00009", AT_THE_TIME_LIMIT),
+    (ActorId("worker-02"), "t-00007", AT_THE_TIME_LIMIT),
+    (ActorId("worker-03"), "t-00004", AT_THE_TIME_LIMIT),
+    (ActorId("worker-05"), "t-00001", AT_THE_TIME_LIMIT),
+    (ActorId("worker-08"), "t-00006", AT_THE_TIME_LIMIT),
+)
+# Workers of that run whose own claims were not stubs.
+NEXT_WORKER = ActorId("worker-04")
+SIXTH = ActorId("worker-06")
+SEVENTH = ActorId("worker-07")
+NO_LOG = Path("not-read")
 
 
 class RejectingBlackboard(StoreBlackboard):
@@ -124,6 +147,45 @@ def build_harness(
     blackboard.subscribe(indexer.apply)
     blackboard.write(HUMAN, {"spec.md": b"# Spec\n"}, "spec")
     return IndexerHarness(indexer=indexer, blackboard=blackboard, clock=clock)
+
+
+def write_stub(
+    harness: IndexerHarness, author: ActorId, task_id: str, reason: str
+) -> str:
+    """The stub as an executor writes it for a session that ended without a claim.
+
+    The executor's own stub_claim builds it, so these tests fail if its tag and the
+    one the indexer reads ever differ (D77).
+    """
+    number = harness.claim_numbers.get(author, 0) + 1
+    harness.claim_numbers[author] = number
+    pointer = f"traces/{author}/{task_id}.ptr"
+    ended = EndedSession(
+        agent=author,
+        task=Task(
+            id=task_id,
+            approach=APPROACH,
+            kind="advance",
+            goal="Raise the score.",
+            created_by="queue",
+        ),
+        handle_id=f"h-{author}-{task_id}",
+        attempt=1,
+        exit_info=ExitInfo(return_code=None, was_killed=True),
+        reason=reason,
+        logs=SessionLogs(stdout=NO_LOG, stderr=NO_LOG, transcript=NO_LOG),
+    )
+    claim = stub_claim(ended, number, pointer)
+    receipt = harness.blackboard.write(
+        author,
+        {
+            pointer: b"summary: Session killed by a signal.\n",
+            f"claims/{author}/{claim.id}.md": render_claim(claim).encode(),
+        },
+        "stub",
+    )
+    assert receipt.status != "rejected", receipt.violations
+    return claim.id
 
 
 def approach_file(harness: IndexerHarness, approach_id: str) -> None:
@@ -674,3 +736,63 @@ def test_s2_search_lists_a_confirmed_dead_end_once() -> None:
     harness.status(THIRD, dead_end, "confirmed", "proposed")
     hits = harness.indexer.search("unrolling cache loop", 5, WORKER, PRESETS["S2"])
     assert [hit.item_id for hit in hits].count(dead_end) == 1
+
+
+def test_a_stub_ranks_below_a_real_dead_end_and_another_approachs_insight() -> None:
+    """In run r-autocorr-1 the next worker on the approach was shown six stubs, for
+    sessions the herd had stopped, as dead ends of its own approach: ranked second,
+    above every insight from elsewhere (issue 201)."""
+    harness = make_indexer()
+    stubs = [
+        write_stub(harness, author, task_id, reason)
+        for author, task_id, reason in STOPPED_SESSIONS
+    ]
+    other_insight = harness.claim(
+        SIXTH, "insight", "another approach found a trick", approach="a-02"
+    )
+    dead_end = harness.claim(SEVENTH, "dead_end", "this approach's unrolling failed")
+    harness.candidate(SIXTH, "aa01", {"solver.py": "x"})
+    result = harness.result_claim("aa01")
+    harness.status(EVAL, result, VERIFIED, "proposed")
+    working_set = WorkingSet(approach=APPROACH, target_claims=(), recent_ids=())
+    diff = harness.indexer.diff_since(0, working_set, NEXT_WORKER, 2000, PRESETS["S2"])
+    assert [item.item_id for item in diff.items] == [
+        result,
+        dead_end,
+        other_insight,
+        *sorted(stubs),
+    ], "a stub says a session was interrupted, not that the approach failed"
+    targeted = WorkingSet(approach=APPROACH, target_claims=(stubs[-1],), recent_ids=())
+    first = harness.indexer.diff_since(0, targeted, NEXT_WORKER, 2000, PRESETS["S2"])
+    assert first.items[0].item_id == stubs[-1], "the working set still comes first"
+
+
+@pytest.mark.parametrize("confirmer", [NEXT_WORKER, CRITIC, HUMAN])
+def test_a_stub_is_never_confirmed_so_it_is_never_presearched(
+    confirmer: ActorId,
+) -> None:
+    """Nothing stopped a stub being confirmed; a confirmed dead end is what the eval
+    client searches before it spends a judge run (D26), and a stub tested nothing."""
+    harness = make_indexer()
+    author, task_id, reason = STOPPED_SESSIONS[0]
+    stub = write_stub(harness, author, task_id, reason)
+    harness.candidate(SIXTH, "aa01", {"solver.py": "unroll the loop eight times\n"})
+    dead_end = harness.claim(
+        SIXTH,
+        "dead_end",
+        "unrolling eight times did nothing",
+        evidence=(EvidenceRef(candidate="candidates/aa01/manifest.yaml"),),
+    )
+    harness.status(confirmer, stub, "confirmed", "proposed")
+    harness.status(confirmer, dead_end, "confirmed", "proposed")
+    stub_text = (
+        f"Stub written by the executor: the session for task {task_id} killed by a "
+        f"signal ({reason}) without writing a claim. The trace is the evidence."
+    )
+    for _ in range(2):
+        assert harness.indexer.claim_state(stub).status == "proposed"
+        assert harness.indexer.claim_state(stub).history == ()
+        assert harness.indexer.claim_state(dead_end).status == "confirmed"
+        hits = harness.indexer.similar_dead_ends(stub_text, 5, NEXT_WORKER)
+        assert [hit.item_id for hit in hits] == [dead_end]
+        harness.indexer.rebuild()
