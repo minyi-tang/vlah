@@ -276,3 +276,54 @@ def test_the_judges_report_is_kept_as_it_wrote_it_with_or_without_a_score(
     result = score_once(judge, broken)
     assert outcome_of(result) == "build_failed"
     assert result.extra["report"] == "src/a.c:3: error"
+
+
+def test_a_failed_command_keeps_its_report_when_it_names_no_outcome(
+    tmp_path: Path,
+) -> None:
+    waits: list[float] = []
+    judge = make_judge(tmp_path, waits)
+    line = json.dumps({"score": None, "report": "compiler diagnostics"})
+    candidate = candidate_with(
+        tmp_path, [{"exit": 2, "print": line, "stderr": "make: *** Error 1"}]
+    )
+    result = score_once(judge, candidate)
+    assert outcome_of(result) == "run_failed"
+    assert result.extra["report"] == "compiler diagnostics"
+    reason = str(result.extra["error"])
+    assert reason.startswith("run_failed: the judge exited with 2")
+    assert "make: *** Error 1" in reason
+
+
+def test_a_failed_line_the_score_type_refuses_does_not_strand_the_job(
+    tmp_path: Path,
+) -> None:
+    """n must be at least 1 in a score; a failed run that says 0 is still answered."""
+    waits: list[float] = []
+    judge = make_judge(tmp_path, waits)
+    line = json.dumps({"score": None, "outcome": "build_failed", "n": 0})
+    candidate = candidate_with(tmp_path, [{"exit": 1, "print": line}])
+    result = score_once(judge, candidate)
+    assert result.value is None and outcome_of(result) == "build_failed"
+    assert result.n == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["./no-such-judge", "{problem_root}/judge.py"],
+    ids=["not-found-127", "not-executable-126"],
+)
+def test_a_judge_the_shell_cannot_run_is_the_judges_failure(
+    tmp_path: Path, command: str
+) -> None:
+    """With a shell, a missing or non-executable judge is an exit code, not an
+    OSError. It must not refute the candidate."""
+    waits: list[float] = []
+    judge = make_judge(tmp_path, waits)
+    judge.command = command
+    candidate = candidate_with(tmp_path, [{"print": SCORE_LINE}])
+    result = judge.measure_directory(candidate.payload_directory, "dev")
+    assert result.value is None and outcome_of(result) == "infrastructure_error"
+    assert len(waits) == MAX_RUN_ATTEMPTS - 1
+    with pytest.raises(JudgeUnavailableError):
+        wait_for(judge, judge.submit(candidate, WORKER, "baseline@0", "dev"))

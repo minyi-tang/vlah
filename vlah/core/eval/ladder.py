@@ -314,7 +314,12 @@ class LadderRunner:
         job.releases_hash = True
         return [
             self.finish(
-                job, None, None, job.levels[job.level_index].declaration.id, None
+                job,
+                None,
+                None,
+                job.levels[job.level_index].declaration.id,
+                None,
+                writes_result=False,
             )
         ]
 
@@ -325,17 +330,27 @@ class LadderRunner:
         score: float | None,
         level_id: str,
         constraint_ok: bool | None,
+        writes_result: bool = True,
     ) -> Event:
+        """End the job with its ready event.
+
+        result.json is written once per hash and never replaced, so a job the
+        judge could not run leaves none: the worker may submit the candidate
+        again, and that run's result must be the one that is kept.
+        """
         job.is_finished = True
-        self.records.write_result(
-            ResultFile(
-                candidate=job.candidate_hash,
-                claim_id=job.claim_id,
-                submitter=job.caller,
-                baseline=job.baseline,
-                levels=tuple(job.level_results),
+        if writes_result:
+            self.records.write_result(
+                ResultFile(
+                    candidate=job.candidate_hash,
+                    claim_id=job.claim_id,
+                    submitter=job.caller,
+                    baseline=job.baseline,
+                    levels=tuple(job.level_results),
+                )
             )
-        )
+        else:
+            pass
         if job.kind == "remeasure":
             assert job.parent_candidate is not None
             return self.records.write_event(

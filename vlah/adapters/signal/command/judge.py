@@ -26,8 +26,9 @@ needs only three kinds, and the judge names the rest:
                             exit that names none is run_failed
     timeout                 the command ran past the timeout
     infrastructure_error    the judge's doing: it says so itself, or the command
-                            could not start, exited with 75 (EX_TEMPFAIL), or
-                            exited with 0 and no score
+                            could not start (the shell's 126 or 127 included),
+                            exited with 75 (EX_TEMPFAIL), or exited with 0 and
+                            no score
 
 A run that ends without a score is a void run (score null), and its reason starts
 with the outcome. An infrastructure error is not the candidate's: the command is
@@ -90,6 +91,15 @@ OUTCOME_KEY = "outcome"
 REPORT_KEY = "report"
 # EX_TEMPFAIL of sysexits.h: the judge says the failure is its own and may pass.
 TRANSIENT_EXIT_CODE = 75
+# What the shell exits with when it cannot run the command: found but not
+# executable, and not found. The judge did not run, so nothing is the candidate's.
+NOT_EXECUTABLE_EXIT_CODE = 126
+NOT_FOUND_EXIT_CODE = 127
+JUDGE_FAILURE_EXIT_CODES = (
+    TRANSIENT_EXIT_CODE,
+    NOT_EXECUTABLE_EXIT_CODE,
+    NOT_FOUND_EXIT_CODE,
+)
 # [proposed] in #212: an infrastructure error gets this many runs in all, with
 # RETRY_BASE_SECONDS, then twice that, between them.
 MAX_RUN_ATTEMPTS = 3
@@ -187,24 +197,50 @@ def parse_judge_output(stdout: str) -> ScoreResult:
             )
 
 
+def named_output(stdout: str) -> JudgeOutput | None:
+    """What a failed command said on its last line, when that line is the judge's JSON."""
+    line = last_line(stdout)
+    try:
+        return None if line is None else JudgeOutput.model_validate_json(line)
+    except ValueError:
+        return None
+
+
 def parse_failed_output(returncode: int, stdout: str, stderr: str) -> ScoreResult:
-    """A non-zero exit: the outcome the judge named on its last line, else run_failed."""
-    tail = stderr[-OUTPUT_TAIL_CHARACTERS:]
-    if returncode == TRANSIENT_EXIT_CODE:
-        return void_score(
-            INFRASTRUCTURE_ERROR, f"the judge exited with {returncode}: {tail}"
-        )
+    """A non-zero exit: the outcome the judge named on its last line, else run_failed.
+
+    The report and the reason on that line are kept either way. An exit code that
+    says the judge itself did not run is an infrastructure error, whatever else
+    was printed.
+    """
+    exited = f"the judge exited with {returncode}: {stderr[-OUTPUT_TAIL_CHARACTERS:]}"
+    named = named_output(stdout)
+    if returncode in JUDGE_FAILURE_EXIT_CODES:
+        return void_score(INFRASTRUCTURE_ERROR, exited)
+    elif named is None:
+        return void_score(RUN_FAILED, exited)
     else:
-        line = last_line(stdout)
+        outcome = RUN_FAILED if named.outcome in (None, MEASURED) else named.outcome
         try:
-            named = None if line is None else JudgeOutput.model_validate_json(line)
-        except ValueError:
-            named = None
-        if named is not None and named.outcome not in (None, MEASURED):
             # A failed command has no score, whatever its last line says.
-            return named.model_copy(update={"score": None, "per_seed": ()}).as_score()
+            result = named.model_copy(
+                update={
+                    "score": None,
+                    "per_seed": (),
+                    "n": None,
+                    "ci": None,
+                    "outcome": outcome,
+                }
+            ).as_score()
+        except ValueError:
+            return void_score(RUN_FAILED, exited)
+        said = named.model_extra or {}
+        if said.get("error") or said.get("reasons"):
+            return result
         else:
-            return void_score(RUN_FAILED, f"the judge exited with {returncode}: {tail}")
+            return result.model_copy(
+                update={"extra": {**result.extra, "error": f"{outcome}: {exited}"}}
+            )
 
 
 @dataclass(frozen=True, kw_only=True)

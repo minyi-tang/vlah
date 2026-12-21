@@ -99,6 +99,29 @@ def test_a_judge_failure_on_one_job_does_not_stall_the_others(tmp_path: Path) ->
     assert again.status == "queued", "a judge failure releases the hash"
 
 
+def test_a_run_after_a_judge_failure_is_the_one_whose_result_is_kept(
+    tmp_path: Path,
+) -> None:
+    """result.json is written once per hash. A job the judge could not run must
+    leave none, or the run after it could never show its score (#214)."""
+    harness = make_eval_harness(tmp_path)
+    judge = scripted(harness)
+    judge.failing_names["bad"] = ValueError("the judge could not score it")
+    bad = harness.request(harness.candidate(2.0, name="bad"))
+    harness.service.request(bad, WORKER)
+    (failed,) = results(harness.run(seconds=3600))
+    path = f"candidates/{failed.candidate}/result.json"
+    assert failed.score is None
+    assert not harness.blackboard.list_paths(path, None), "nothing was measured"
+
+    judge.failing_names.clear()
+    assert harness.service.request(bad, WORKER).status == "queued"
+    (measured,) = results(harness.run(seconds=3600))
+    assert measured.score == 2.0
+    (level,) = json.loads(harness.blackboard.read(path, None))["levels"]
+    assert level["score"] == 2.0 and level["status"] == "verified:slow"
+
+
 def test_transient_judge_errors_back_off_and_then_succeed(tmp_path: Path) -> None:
     harness = make_eval_harness(tmp_path)
     judge = scripted(harness)
