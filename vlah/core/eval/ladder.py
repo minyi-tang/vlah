@@ -309,9 +309,22 @@ class LadderRunner:
             return events
 
     def judge_failure(self, job: EvalJob, reason: str) -> list[Event]:
-        """The judge could not run the candidate; the worker may submit it again."""
+        """The judge could not run the candidate; the worker may submit it again,
+        and the run that measured nothing is given back to the quota."""
         logger.warning(f"judge failure on {job.request_id}: {reason}")
         job.releases_hash = True
+        if job.job_id is not None and job.submitted_at_seconds is not None:
+            # The submission in flight was charged and never measured. Levels
+            # measured before it stay charged.
+            self.quota.refund(
+                job.kind,
+                job.caller,
+                job.levels[job.level_index].declaration.id,
+                job.submitted_at_seconds,
+                job.dataset,
+            )
+        else:
+            pass
         return [
             self.finish(
                 job,

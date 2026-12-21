@@ -108,6 +108,7 @@ class QuotaTracker:
         submitted_at_seconds: float,
         dataset: Dataset = "dev",
     ) -> None:
-        """Give back a submission the judge answered from its cache."""
+        """Give back a submission the judge answered from its cache, or could not
+        measure at all."""
         for run_times in self.run_lists(kind, caller, level_id, dataset):
             run_times.remove(submitted_at_seconds)

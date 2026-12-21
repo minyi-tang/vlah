@@ -43,6 +43,7 @@ class ScriptedJudge:
     inner: FakeSlowSource
     failing_names: dict[str, Exception] = field(default_factory=dict[str, Exception])
     transient_failures: int = 0
+    unmeasured_polls: int = 0
     submitted: list[CandidateRef] = field(default_factory=list[CandidateRef])
 
     @property
@@ -65,7 +66,11 @@ class ScriptedJudge:
             return self.inner.submit(candidate, actor, baseline, dataset)
 
     def poll(self, job_id: str) -> ScoreResult | None:
-        return self.inner.poll(job_id)
+        if self.unmeasured_polls > 0:
+            self.unmeasured_polls -= 1
+            raise ValueError("the judge could not run")
+        else:
+            return self.inner.poll(job_id)
 
 
 def scripted(harness: EvalHarness) -> ScriptedJudge:
@@ -97,6 +102,30 @@ def test_a_judge_failure_on_one_job_does_not_stall_the_others(tmp_path: Path) ->
     judge.failing_names.clear()
     again = harness.service.request(bad, WORKER)
     assert again.status == "queued", "a judge failure releases the hash"
+
+
+def test_a_run_the_judge_could_not_measure_is_given_back_to_the_quota(
+    tmp_path: Path,
+) -> None:
+    """The run was charged at submission. Left charged, a one-run daily quota
+    would keep the worker's second try waiting until the next day (#214)."""
+    harness = make_eval_harness(tmp_path)
+    judge = scripted(harness)
+    judge.unmeasured_polls = 1
+    request = harness.request(harness.candidate(2.0, name="outage"))
+    harness.service.request(request, WORKER)
+    (failed,) = results(harness.run(seconds=3600))
+    quota = harness.service.runner.quota
+    level_id = judge.declaration.id
+    assert failed.score is None and len(judge.submitted) == 1
+    assert quota.runs_by_level.get(level_id, []) == [], "nothing was measured"
+
+    # A judge that could not run has nothing in its cache to answer from.
+    judge.inner.first_job_id_by_key.clear()
+    assert harness.service.request(request, WORKER).status == "queued"
+    (measured,) = results(harness.run(seconds=3600))
+    assert measured.score == 2.0
+    assert len(quota.runs_by_level[level_id]) == 1, "the run that measured it"
 
 
 def test_a_run_after_a_judge_failure_is_the_one_whose_result_is_kept(

@@ -317,6 +317,40 @@ def test_judge_runs_count_only_the_runs_the_judge_made(tmp_path: Path) -> None:
     assert fanout.judge_runs == 2
 
 
+def test_a_run_after_a_judge_failure_is_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job the judge could not run leaves no result.json. Its hash must stay
+    uncounted, or the run that does measure it is never counted (#214)."""
+    clock = FakeClock()
+    context, components = built_components(tmp_path, clock, arm="B1")
+    components, eval_service = with_real_eval(context, components)
+    fanout = RunFanout(components=components, top_level=TOY_SOURCE.id)
+    components.blackboard.subscribe(fanout)
+    request = EvalRequest(
+        candidate_directory=write_candidate(tmp_path / "outage", WORKER, 2.0, True),
+        predictions={TOY_SOURCE.id: 2.0},
+        rationale="outage",
+    )
+    (judge,) = eval_service.ladder
+
+    def unavailable(job_id: str) -> None:
+        raise ValueError("the judge could not run")
+
+    with monkeypatch.context() as outage:
+        outage.setattr(judge, "poll", unavailable)
+        assert eval_service.request(request, WORKER).status == "queued"
+        measure_everything(clock, eval_service, levels=1)
+    assert fanout.judge_runs == 0, "nothing was measured"
+
+    # A judge that could not run has nothing in its cache to answer from.
+    assert isinstance(judge, FakeSlowSource)
+    judge.first_job_id_by_key.clear()
+    assert eval_service.request(request, WORKER).status == "queued"
+    measure_everything(clock, eval_service, levels=1)
+    assert fanout.judge_runs == 1
+
+
 def test_a_restarted_runtime_rebuilds_the_indexer(tmp_path: Path) -> None:
     """A fresh indexer only ever saw apply, so after a process restart every earlier
     claim was unknown and search and diffs started empty (D13)."""
