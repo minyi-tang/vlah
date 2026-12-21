@@ -1,9 +1,9 @@
 """The herd's tools: write gates, read scope by arm, recorder events, sync-point diffs (v2.2 section 7)."""
 
 import threading
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Protocol
 
 import pytest
 
@@ -404,6 +404,10 @@ def test_a_rebuilt_tool_server_still_reports_the_tasks_claims(tmp_path: Path) ->
     assert rebuilt.claims_written(WORKER, TASK.id) == ()
 
 
+class CitePointer(Protocol):
+    def __call__(self, harness: ToolsHarness, pointer: str) -> ToolReply: ...
+
+
 def surprise_with(harness: ToolsHarness, pointer: str) -> ToolReply:
     return harness.tools.surprise(WORKER, "odd", pointer, "a-01")
 
@@ -415,7 +419,7 @@ def write_with(harness: ToolsHarness, pointer: str) -> ToolReply:
 
 @pytest.mark.parametrize("cite", [surprise_with, write_with])
 def test_private_evidence_is_refused_without_looking_it_up(
-    tmp_path: Path, cite: Callable[[ToolsHarness, str], ToolReply]
+    tmp_path: Path, cite: CitePointer
 ) -> None:
     """The blackboard's receipt told a worker whether a private key existed (D63)."""
     harness = make_tools_harness(tmp_path, PRESETS["S2"])

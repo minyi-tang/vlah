@@ -158,7 +158,7 @@ def denial_reason(
     wrap_up = wrap_up_reason(tool_name, settings, context_fraction)
     try:
         interrupt = pending_interrupt(settings)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - the wrap-up guard still decides
         print(f"vlah hook could not check interrupts: {error}", file=sys.stderr)
         return wrap_up
     if interrupt is not None:

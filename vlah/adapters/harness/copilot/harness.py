@@ -92,7 +92,7 @@ class CopilotConfig:
     allowed_urls: tuple[str, ...] = ()
     # Hosts Copilot itself reaches to sign in and call the model, port 443.
     copilot_api_hosts: tuple[str, ...] = COPILOT_API_HOSTS
-    # Models a session may run on besides `model`; empty means whatever the account
+    # Models a session may run on besides model; empty means whatever the account
     # chooses is fine. The model is the user's configuration, never a herd limit.
     allowed_models: tuple[str, ...] = ()
     # Passed through to every worker.
@@ -244,7 +244,7 @@ class CopilotHarness:
     def models_used(self, transcript_path: Path) -> tuple[str, ...]:
         """The models the session's calls ran on so far, logged once per session.
 
-        Which model runs is the user's configuration: `model`, plus `allowed_models`
+        Which model runs is the user's configuration: model, plus allowed_models
         when the account may choose among several. A warning is raised only when
         the configuration names an allowed set and a call ran outside it.
         """

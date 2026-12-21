@@ -105,7 +105,7 @@ class LadderRunner:
             except ValueError as error:
                 logger.exception(f"the judge failed {job.request_id} for good")
                 return self.judge_failure(job, f"{type(error).__name__}: {error}")
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - any other error is retried
                 return self.retry_later(job, f"{type(error).__name__}: {error}")
 
     def step(self, job: EvalJob) -> list[Event]:

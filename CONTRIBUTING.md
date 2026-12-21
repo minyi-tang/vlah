@@ -12,13 +12,30 @@ pre-commit install        # run the checks on every commit
 pre-commit run --all-files
 ```
 
-Besides the standard formatters (black, isort, ruff, autoflake), three checks are specific to this repository:
+The formatters are black, isort and autoflake. The checks below enforce what a script can check of [the coding style](docs/coding_style.md) and the house rules, so that review time goes to what a script can't see.
+
+ruff's rules are listed one by one in [pyproject.toml](pyproject.toml), next to the settings for pyright. ruff rejects, among others:
+
+- a function without full type hints, and vague types such as `Any` and `Callable`;
+- a direct read of the clock or of global randomness;
+- an error that is caught and dropped;
+- an import inside a function;
+- `print` outside a command-line program.
+
+These checks are specific to this repository:
 
 | Check | Rule | Scope |
 | --- | --- | --- |
 | `scripts/check_leading_underscore.py` | No leading `_` on class, function, or attribute names | `vlah/`, `tests/` |
 | `scripts/check_if_else.py` | Every `if` ends in an `else` | `vlah/` |
+| `scripts/check_python_style.py` | No backticks in comments or docstrings, and a reason on every `# noqa` or `# type: ignore` | `vlah/`, `tests/`, `scripts/` |
+| `scripts/check_python_style.py` | No clipped names such as `cfg`, no `del`, and no `hasattr` or `getattr` default | `vlah/` |
+| `scripts/check_boundaries.py` | Components import each other only through `api.py`, core code imports no adapter, and the other import rules in [AGENTS.md](AGENTS.md) | `vlah/`, `testbed/`, `tests/` |
 | `scripts/check_doc_headings.py` | Exactly one `#` heading and nothing deeper than `###` | `docs/` |
+
+The testbed keeps ruff's basic rules only.
+
+When a rule is wrong for one line, switch it off on that line and say why: `# noqa: BLE001 - a broken hook never blocks a worker`. Reviewers read each of these.
 
 The checks only report. Fix the code by hand. The `--fix` options are a last resort: the underscore fix misses callers in other files, and `else: pass` is not a substitute for a real `else` branch.
 

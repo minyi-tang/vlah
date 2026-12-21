@@ -67,6 +67,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["--strict-markers", "--import-mode=importlib", "-ra", "-m", "not slow and not infra"]
 timeout = 60
+# An expected failure that starts to pass fails the run until its marker is removed.
+xfail_strict = true
 markers = [
     "l0: one of the 20 L0 plumbing assertions (v2.2 section 14.1)",
     "smoke: the seeded in-memory toy loop; must stay green on every PR",
@@ -102,14 +104,95 @@ relative_files = true
 [tool.coverage.report]
 precision = 1
 
-# Formatting is black + isort and linting is ruff with its default rules, all via pre-commit
-# (.pre-commit-config.yaml).
+# Formatting is black + isort and linting is ruff, all via pre-commit
+# (.pre-commit-config.yaml). What ruff has no rule for is in scripts/check_*.py.
 [tool.ruff]
 target-version = "py311"
 
+# The rules are named here instead of left to ruff's defaults, so that upgrading ruff
+# never changes what is checked. Most of them are sentences of docs/coding_style.md.
+[tool.ruff.lint]
+select = [
+    # Undefined names, unused imports and variables, invalid syntax.
+    "E4", "E7", "E9", "F",
+    # Likely bugs: mutable defaults, loop variables caught in a closure, lost causes,
+    # blocking calls in async code, naive datetimes, tasks nothing holds.
+    "B", "ASYNC", "DTZ", "RUF006",
+    # Errors that are caught and dropped.
+    "BLE001", "S110", "S112",
+    # Imports sit at module scope and use the full package path.
+    "PLC0415", "TID252",
+    # Vague types and direct reads of the clock or global randomness (listed below).
+    "TID251",
+    # Full type hints in one syntax: X | None and list[int].
+    "ANN", "UP006", "UP007", "UP035", "UP045",
+    # A suppression names its code and still suppresses something.
+    "PGH003", "PGH004", "RUF100",
+    # Runtime messages go through the logger, as f-strings.
+    "T201", "G001", "G002", "G003", "UP031",
+    # A TODO links its issue.
+    "TD003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Programs whose standard output is their interface: the command line, the checks, and
+# what a worker session runs as its own process.
+"vlah/cli/**" = ["T201"]
+"vlah/adapters/harness/interrupt_hook.py" = ["T201"]
+"vlah/adapters/harness/*/{hook,runner}/__init__.py" = ["T201"]
+"vlah/testing/scripted_worker.py" = ["T201"]
+"scripts/**" = ["T201"]
+"ui/record_replay.py" = ["T201"]
+# The one place that reads the wall clock.
+"vlah/core/types/clock.py" = ["TID251"]
+# A test thread catches whatever its code raises and hands it to the main thread.
+"tests/**" = ["ANN", "BLE001", "T201"]
+# The testbed's agents own these (#10); they still get the first group of rules.
+"{testbed,problems,examples,tests/testbed}/**" = [
+    "B", "ASYNC", "DTZ", "RUF006", "BLE001", "S110", "S112", "PLC0415", "TID", "ANN",
+    "UP", "PGH", "RUF100", "T201", "G", "TD003",
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "Name the concrete type; docs/coding_style.md, Typing."
+"typing.AnyStr".msg = "Name the concrete type; docs/coding_style.md, Typing."
+"typing.Callable".msg = "Write a Protocol with __call__; docs/coding_style.md, Typing."
+"collections.abc.Callable".msg = "Write a Protocol with __call__; docs/coding_style.md, Typing."
+"typing.TypeVar".msg = "Name the concrete type; docs/coding_style.md, Typing."
+"typing.Generic".msg = "Name the concrete type; docs/coding_style.md, Typing."
+"typing.ParamSpec".msg = "Name each parameter; docs/coding_style.md, Typing."
+"typing.cast".msg = "Narrow with isinstance; docs/coding_style.md, Typing."
+"typing.TYPE_CHECKING".msg = "Import at module scope; docs/coding_style.md, Typing."
+"time.time".msg = "Take a Clock (vlah/core/types/clock.py); AGENTS.md, house rule 4."
+"time.time_ns".msg = "Take a Clock (vlah/core/types/clock.py); AGENTS.md, house rule 4."
+"datetime.datetime.now".msg = "Take a Clock (vlah/core/types/clock.py); AGENTS.md, house rule 4."
+"datetime.datetime.utcnow".msg = "Take a Clock (vlah/core/types/clock.py); AGENTS.md, house rule 4."
+"datetime.date.today".msg = "Take a Clock (vlah/core/types/clock.py); AGENTS.md, house rule 4."
+"random.random".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.uniform".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.randint".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.randrange".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.choice".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.choices".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.sample".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.shuffle".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.gauss".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.getrandbits".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"random.seed".msg = "Take a seeded random.Random; AGENTS.md, house rule 4."
+"uuid.uuid1".msg = "Build ids from injected randomness or a counter; AGENTS.md, house rule 4."
+"uuid.uuid4".msg = "Build ids from injected randomness or a counter; AGENTS.md, house rule 4."
+
 [tool.pyright]
-include = ["vlah", "tests"]
+include = ["vlah", "tests", "scripts"]
 pythonVersion = "3.11"
 typeCheckingMode = "basic"
 strict = ["vlah/core/types", "vlah/ports"]
 reportMissingTypeStubs = false
+# Beyond basic: no bare dict or list, no suppression, comparison, branch or await that
+# does nothing, and no match that forgets a case.
+reportMissingTypeArgument = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportUnnecessaryComparison = "error"
+reportUnusedCoroutine = "error"
+reportMatchNotExhaustive = "error"
+reportConstantRedefinition = "error"
