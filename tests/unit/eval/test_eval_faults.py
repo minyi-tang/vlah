@@ -1,6 +1,7 @@
 """The eval client under judge trouble, restarts and concurrency (#42: B3, B4, B5, S2, S6, S7, S8)."""
 
 import dataclasses
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from pathlib import Path
 from random import Random
 
 import pytest
+from pydantic import JsonValue
 
 from tests.fixtures.eval_harness import (
     WORKER,
@@ -148,6 +150,58 @@ def test_a_void_run_refutes_without_a_score(tmp_path: Path) -> None:
         or "- gate:void" in harness.blackboard.read(path, None).decode()
         for path in dead_ends
     )
+
+
+def test_the_judges_outcome_and_report_reach_the_workers_result_file(
+    tmp_path: Path,
+) -> None:
+    """What a judge writes for the workers is in result.json as it wrote it, for a
+    scored run and for one the candidate failed (#212)."""
+    rows: list[JsonValue] = [
+        {"case": f"t-{number}", "cache_tokens": number} for number in range(300)
+    ]
+    report: dict[str, JsonValue] = {"rows": rows}
+    answers = {
+        "scored": ScoreResult(
+            value=2.0,
+            n=5,
+            per_seed=(2.0,) * 5,
+            constraint_ok=True,
+            extra={"outcome": "measured", "report": report, "hidden": "kept"},
+        ),
+        "broken": ScoreResult(
+            value=None,
+            n=1,
+            extra={
+                "outcome": "build_failed",
+                "error": "build_failed: src/a.c:3: expected ';'",
+                "report": "src/a.c:3: expected ';'",
+            },
+        ),
+    }
+    for name, answer in answers.items():
+        harness = make_eval_harness(tmp_path / name)
+        harness.service.request(harness.request(harness.candidate(2.0)), WORKER)
+        harness.service.tick()
+        source = harness.sources[0]
+        (fake_job,) = source.jobs.values()
+        source.jobs[fake_job.job_id] = dataclasses.replace(fake_job, result=answer)
+        (result,) = results(harness.run(seconds=3600))
+        stored = json.loads(
+            harness.blackboard.read(f"candidates/{result.candidate}/result.json", None)
+        )
+        (level,) = stored["levels"]
+        assert level["outcome"] == answer.extra["outcome"]
+        assert level["report"] == answer.extra["report"]
+        assert "hidden" not in json.dumps(stored), "only the report is for workers"
+        if name == "broken":
+            (dead_end,) = harness.blackboard.list_paths("claims/eval_service/", None)[
+                -1:
+            ]
+            text = harness.blackboard.read(dead_end, None).decode()
+            assert "build_failed: src/a.c:3: expected ';'" in text
+        else:
+            pass
 
 
 @dataclass(kw_only=True)

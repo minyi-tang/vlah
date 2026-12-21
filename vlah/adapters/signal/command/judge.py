@@ -13,7 +13,34 @@ It prints one JSON object as its last line of output: {"score": 0.63} at least,
 with "per_seed": [...] when it scores several items or seeds (the paired
 comparison and the Integrator's remeasure need them), "n", "ci",
 "constraint_ok": false when a hard constraint is broken, and anything else under
-"extra". A non-zero exit or unparsable output is a void run (score null).
+"extra".
+
+Every run ends with an outcome, kept under extra["outcome"] (#212). The herd
+needs only three kinds, and the judge names the rest:
+
+    measured                the command printed a score
+    any name of the judge's the candidate's doing: the judge prints "outcome"
+                            beside "score": null, for example build_failed or
+                            lint_failed, with the reason under "error". The names
+                            are the judge's own; none is fixed here. A non-zero
+                            exit that names none is run_failed
+    timeout                 the command ran past the timeout
+    infrastructure_error    the judge's doing: it says so itself, or the command
+                            could not start, exited with 75 (EX_TEMPFAIL), or
+                            exited with 0 and no score
+
+A run that ends without a score is a void run (score null), and its reason starts
+with the outcome. An infrastructure error is not the candidate's: the command is
+run again, MAX_RUN_ATTEMPTS times in all with a doubling wait between, and if it
+still fails poll raises JudgeUnavailableError, which the eval client reads as a
+judge failure: the claim keeps its status and the worker may submit again. No
+other outcome is run again.
+
+Whatever the judge prints under "report" is for the workers, with a score or
+without one: any JSON, such as a row per test case, token counts or a build log.
+The eval client writes it into the candidate's result.json, where a worker reads
+it. Nothing else the judge prints is shown to workers, so a judge decides what of
+its hidden material a report gives away.
 
 Each run happens on its own thread, so submit returns at once and poll answers
 when the command has finished. A repeat of a candidate on the same dataset is
@@ -32,6 +59,8 @@ import os
 import shlex
 import subprocess
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -51,6 +80,21 @@ BASELINE_ZERO = "baseline@0"
 DEFAULT_TIMEOUT_SECONDS = 3600.0
 OUTPUT_TAIL_CHARACTERS = 2000
 
+# The outcomes the herd acts on. Any other name is the judge's own, for a run the
+# candidate failed, and is passed on to the worker as it is.
+MEASURED = "measured"
+RUN_FAILED = "run_failed"
+TIMEOUT = "timeout"
+INFRASTRUCTURE_ERROR = "infrastructure_error"
+OUTCOME_KEY = "outcome"
+REPORT_KEY = "report"
+# EX_TEMPFAIL of sysexits.h: the judge says the failure is its own and may pass.
+TRANSIENT_EXIT_CODE = 75
+# [proposed] in #212: an infrastructure error gets this many runs in all, with
+# RETRY_BASE_SECONDS, then twice that, between them.
+MAX_RUN_ATTEMPTS = 3
+RETRY_BASE_SECONDS = 30.0
+
 RunTurn = Literal["direct", "audit", "daily"]
 # A spot check gates the merges before it and the verdict gates the end of the
 # run, so neither waits behind the workers' daily runs.
@@ -67,6 +111,8 @@ class JudgeOutput(BaseModel):
     n: int | None = None
     ci: tuple[float, float] | None = None
     constraint_ok: bool | None = None
+    # Why there is no score, in the judge's own words; see the module docstring.
+    outcome: str | None = None
 
     def as_score(self) -> ScoreResult:
         per_seed = (
@@ -77,6 +123,13 @@ class JudgeOutput(BaseModel):
         extra: dict[str, JsonValue] = {
             str(key): value for key, value in (self.model_extra or {}).items()
         }
+        outcome = self.outcome or (RUN_FAILED if self.score is None else MEASURED)
+        extra[OUTCOME_KEY] = outcome
+        if self.score is None:
+            said = extra.get("error") or extra.get("reasons") or "no reason given"
+            extra["error"] = f"{outcome}: {said}"
+        else:
+            pass
         return ScoreResult(
             value=self.score,
             n=self.n if self.n is not None else max(1, len(per_seed)),
@@ -87,20 +140,71 @@ class JudgeOutput(BaseModel):
         )
 
 
-def void_score(reason: str) -> ScoreResult:
-    return ScoreResult(value=None, n=1, extra={"error": reason})
+class JudgeUnavailableError(ValueError):
+    """The judge could not score the candidate, and not because of the candidate.
+
+    A ValueError, which the eval client reads as a judge failure for good: the
+    claim keeps its status and the hash is released (core.eval.ladder).
+    """
+
+
+def void_score(outcome: str, reason: str) -> ScoreResult:
+    return ScoreResult(
+        value=None, n=1, extra={OUTCOME_KEY: outcome, "error": f"{outcome}: {reason}"}
+    )
+
+
+def outcome_of(result: ScoreResult) -> str:
+    """How the run that gave this result ended, in the herd's or the judge's name."""
+    outcome = result.extra.get(OUTCOME_KEY)
+    if isinstance(outcome, str) and outcome:
+        return outcome
+    else:
+        return RUN_FAILED if result.value is None else MEASURED
+
+
+def last_line(stdout: str) -> str | None:
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    return lines[-1] if lines else None
 
 
 def parse_judge_output(stdout: str) -> ScoreResult:
-    """The last non-empty line of stdout is the judge's JSON."""
-    lines = [line for line in stdout.splitlines() if line.strip()]
-    if not lines:
-        return void_score("the judge printed nothing")
+    """The last non-empty line of stdout is the judge's JSON.
+
+    A command that exits with 0 and leaves no score has failed as a judge, whatever
+    the candidate did: an infrastructure error.
+    """
+    line = last_line(stdout)
+    if line is None:
+        return void_score(INFRASTRUCTURE_ERROR, "the judge printed nothing")
     else:
         try:
-            return JudgeOutput.model_validate_json(lines[-1]).as_score()
+            return JudgeOutput.model_validate_json(line).as_score()
         except ValueError as error:
-            return void_score(f"the judge's last line is not a score: {error}")
+            return void_score(
+                INFRASTRUCTURE_ERROR,
+                f"the judge's last line is not a score: {error}",
+            )
+
+
+def parse_failed_output(returncode: int, stdout: str, stderr: str) -> ScoreResult:
+    """A non-zero exit: the outcome the judge named on its last line, else run_failed."""
+    tail = stderr[-OUTPUT_TAIL_CHARACTERS:]
+    if returncode == TRANSIENT_EXIT_CODE:
+        return void_score(
+            INFRASTRUCTURE_ERROR, f"the judge exited with {returncode}: {tail}"
+        )
+    else:
+        line = last_line(stdout)
+        try:
+            named = None if line is None else JudgeOutput.model_validate_json(line)
+        except ValueError:
+            named = None
+        if named is not None and named.outcome not in (None, MEASURED):
+            # A failed command has no score, whatever its last line says.
+            return named.model_copy(update={"score": None, "per_seed": ()}).as_score()
+        else:
+            return void_score(RUN_FAILED, f"the judge exited with {returncode}: {tail}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -172,6 +276,8 @@ class CommandJudge:
     environment: dict[str, str] = field(default_factory=dict[str, str])
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     log_directory: Path | None = None
+    # How the judge waits between two runs of one command; tests pass their own.
+    wait: Callable[[float], None] = time.sleep
     results: dict[str, ScoreResult] = field(default_factory=dict[str, ScoreResult])
     # The job that ran each candidate on each dataset; a void run does not count.
     first_job_by_key: dict[tuple[str, Dataset], str] = field(
@@ -225,20 +331,45 @@ class CommandJudge:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return void_score(f"the judge ran past {self.timeout_seconds:g} s")
+            return void_score(TIMEOUT, f"the judge ran past {self.timeout_seconds:g} s")
         except OSError as error:
-            return void_score(f"the judge could not start: {error}")
+            return void_score(
+                INFRASTRUCTURE_ERROR, f"the judge could not start: {error}"
+            )
         self.log(run, completed.stdout, completed.stderr)
         if completed.returncode != 0:
-            return void_score(
-                f"the judge exited with {completed.returncode}: "
-                f"{completed.stderr[-OUTPUT_TAIL_CHARACTERS:]}"
+            return parse_failed_output(
+                completed.returncode, completed.stdout, completed.stderr
             )
         else:
             return parse_judge_output(completed.stdout)
 
-    def measure_in_turn(self, run: JudgeRun, ticket: SlotTicket) -> ScoreResult:
-        """Wait for the run's slot, then run the command; the timeout starts then."""
+    def measure_in_turn(
+        self, run: JudgeRun, ticket: SlotTicket, turn: RunTurn
+    ) -> ScoreResult:
+        """Wait for the run's slot, then run the command; the timeout starts then.
+
+        After an infrastructure error the command is run again, MAX_RUN_ATTEMPTS
+        times in all. The slot is given up for the wait, and the run takes a new
+        place among the waiting runs of its turn.
+        """
+        result = self.measure_once(run, ticket)
+        for attempt in range(1, MAX_RUN_ATTEMPTS):
+            if outcome_of(result) != INFRASTRUCTURE_ERROR:
+                break
+            else:
+                wait_seconds = RETRY_BASE_SECONDS * 2 ** (attempt - 1)
+                logger.warning(
+                    f"{self.source_declaration.id} could not score "
+                    f"{run.candidate_hash[:12]} on {run.dataset} (run {attempt} of "
+                    f"{MAX_RUN_ATTEMPTS}): {result.extra.get('error')}; running it "
+                    f"again in {wait_seconds:g} s"
+                )
+                self.wait(wait_seconds)
+                result = self.measure_once(run, self.slots.enter(turn))
+        return result
+
+    def measure_once(self, run: JudgeRun, ticket: SlotTicket) -> ScoreResult:
         self.slots.wait_for(ticket)
         try:
             return self.measure(run)
@@ -260,7 +391,10 @@ class CommandJudge:
         self, directory: Path, dataset: Dataset, baseline: str = BASELINE_ZERO
     ) -> ScoreResult:
         """Score a directory for the herd itself, ahead of every submitted run:
-        the baseline's calibration and the sealed verdict. Blocks until scored."""
+        the baseline's calibration and the sealed verdict. Blocks until scored.
+
+        Never raises: a judge that stayed unavailable gives a void score whose
+        outcome is infrastructure_error."""
         return self.measure_in_turn(
             JudgeRun(
                 candidate_directory=directory,
@@ -270,6 +404,7 @@ class CommandJudge:
                 dataset=dataset,
             ),
             self.slots.enter("direct"),
+            "direct",
         )
 
     def submit(
@@ -301,18 +436,21 @@ class CommandJudge:
                 baseline=baseline,
                 dataset=dataset,
             )
-            ticket = self.slots.enter("audit" if dataset == "audit" else "daily")
+            turn: RunTurn = "audit" if dataset == "audit" else "daily"
+            ticket = self.slots.enter(turn)
             thread = threading.Thread(
                 target=self.run_job,
-                args=(job_id, run, ticket),
+                args=(job_id, run, ticket, turn),
                 name=job_id,
                 daemon=True,
             )
             thread.start()
             return job_id
 
-    def run_job(self, job_id: str, run: JudgeRun, ticket: SlotTicket) -> None:
-        result = self.measure_in_turn(run, ticket)
+    def run_job(
+        self, job_id: str, run: JudgeRun, ticket: SlotTicket, turn: RunTurn
+    ) -> None:
+        result = self.measure_in_turn(run, ticket, turn)
         with self.lock:
             self.results[job_id] = result
         logger.info(
@@ -321,16 +459,27 @@ class CommandJudge:
         )
 
     def poll(self, job_id: str) -> ScoreResult | None:
+        """The score once the command has finished, else None.
+
+        Raises JudgeUnavailableError when every run ended in an infrastructure
+        error: that says nothing about the candidate, so it is not a void run.
+        """
         with self.lock:
             own = self.results.get(job_id)
             first_job_id = self.repeat_of.get(job_id)
             first = self.results.get(first_job_id) if first_job_id is not None else None
-        if own is not None:
-            return own
-        elif first is not None:
-            return first.model_copy(update={"is_cached": True})
-        else:
+        answer = own if own is not None else first
+        if answer is None:
             return None
+        elif outcome_of(answer) == INFRASTRUCTURE_ERROR:
+            raise JudgeUnavailableError(
+                f"{self.source_declaration.id} could not score the candidate in "
+                f"{MAX_RUN_ATTEMPTS} runs: {answer.extra.get('error')}"
+            )
+        elif own is not None:
+            return own
+        else:
+            return answer.model_copy(update={"is_cached": True})
 
 
 @dataclass(kw_only=True)

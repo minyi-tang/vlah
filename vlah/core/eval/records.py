@@ -11,6 +11,8 @@ import threading
 from pathlib import Path
 from typing import Literal
 
+from pydantic import JsonValue
+
 from vlah.core.blackboard.api import Blackboard, WriteReceipt
 from vlah.core.types.base import FrozenModel
 from vlah.core.types.candidates import payload_files
@@ -41,6 +43,11 @@ class LevelResult(FrozenModel):
     submitted_at_seconds: float
     is_cached: bool
     dataset: Dataset = "dev"
+    # How the judge says the run ended, in its own name (measured, build_failed, ...);
+    # None from a judge that does not say.
+    outcome: str | None = None
+    # What the judge wrote for the workers, as it wrote it: any JSON (#212).
+    report: JsonValue = None
 
 
 class ResultFile(FrozenModel):

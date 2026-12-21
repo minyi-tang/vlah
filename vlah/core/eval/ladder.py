@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 CONSTRAINT_GATE = "constraint"
 VOID_GATE = "void"
+# Where a judge may say, in ScoreResult.extra, how its run ended and what it has
+# for the workers; both go into result.json as the judge wrote them (#212).
+OUTCOME_EXTRA = "outcome"
+REPORT_EXTRA = "report"
 MAX_JUDGE_RETRIES = 5
 RETRY_BASE_SECONDS = 30.0
 
@@ -255,6 +259,7 @@ class LadderRunner:
             )
             job.status = new_status
             predicted = job.predictions.get(level.declaration.id)
+            outcome = score.extra.get(OUTCOME_EXTRA)
             job.level_results.append(
                 LevelResult(
                     level=level.declaration.id,
@@ -273,6 +278,8 @@ class LadderRunner:
                     submitted_at_seconds=job.submitted_at_seconds,
                     is_cached=score.is_cached,
                     dataset=job.dataset,
+                    outcome=outcome if isinstance(outcome, str) else None,
+                    report=score.extra.get(REPORT_EXTRA),
                 )
             )
             job.held_score = None
