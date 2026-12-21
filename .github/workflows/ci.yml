@@ -101,7 +101,9 @@ jobs:
         run: |
           brew list python@3.13 >/dev/null 2>&1 || brew install python@3.13
           uv sync --locked --all-packages --python "$(brew --prefix python@3.13)/bin/python3.13"
-          .venv-homebrew/bin/python -c "from vlah.runtime.testbed_sandbox import interpreter_libraries; print(*interpreter_libraries(), sep='\n')"
+          # The tests below prove something only while this Python takes OpenSSL from
+          # another package; if that stops being so, fail here, not pass for nothing.
+          otool -L "$(.venv-homebrew/bin/python -c 'import _ssl; print(_ssl.__file__)')" | grep "$(brew --prefix)/opt/openssl"
           .venv-homebrew/bin/python -m pytest tests/unit/runtime/test_testbed_sandbox.py tests/unit/runtime/test_testbed_arm.py
 
   # Filled in by the testbed agents (issue #10): TB section 11.9 scripted self-checks, no LLM.

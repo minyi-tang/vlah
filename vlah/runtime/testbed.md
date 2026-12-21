@@ -45,8 +45,9 @@ service key, calibration, and testbed operator modules are not exposed.
 Unsupported platforms fail closed; there is no unsafe testbed launch flag.
 The Python runtime includes the shared libraries the interpreter loads from
 outside its own folders, as Homebrew's Python does with OpenSSL, SQLite, xz and
-mpdecimal. The sandbox reads their names from the interpreter's own files and
-allows those library files, not the folders around them.
+mpdecimal. The sandbox reads their names from the interpreter's own files,
+follows each library to the ones it loads in turn, and allows those library
+files, not the folders around them.
 This assembly requires `executor.kind: local`; the shared local assembly's Docker
 support does not yet provide the testbed's worker paths and isolation policy.
 
