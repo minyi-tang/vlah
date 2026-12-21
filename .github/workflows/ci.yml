@@ -124,7 +124,7 @@ jobs:
       # Percent of lines and branches. Raise it as coverage rises; never lower it
       # to get a pull request through. It lives here, not in pyproject.toml,
       # because pytest-cov would apply it to every partial run as well.
-      COVERAGE_FLOOR: "80"
+      COVERAGE_FLOOR: "83"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
