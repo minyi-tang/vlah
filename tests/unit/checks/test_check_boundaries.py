@@ -16,6 +16,8 @@ PACKAGES = (
     "vlah/adapters/harness/egress.py",
     "vlah/adapters/harness/copilot/harness.py",
     "vlah/adapters/harness/claude_code/harness.py",
+    "vlah/tools/api.py",
+    "vlah/tools/server.py",
     "vlah/runtime/herd.py",
     "testbed/integrator/core.py",
     "tests/unit/queue/test_queue.py",
@@ -58,6 +60,10 @@ def write_module(repository: Path, path: str, source: str) -> None:
         ("vlah/core/eval/ladder.py", "import vlah.core.queue.queue", "queue.api"),
         # The name after import can be the module itself.
         ("vlah/core/eval/ladder.py", "from vlah.core.queue import queue", "queue.api"),
+        ("vlah/core/eval/ladder.py", "from ..queue.queue import pop", "queue.api"),
+        ("vlah/core/eval/ladder.py", "from ..queue import queue", "queue.api"),
+        # The tools are a component too, though they live outside vlah/core/.
+        ("vlah/core/worker/loop.py", "import vlah.tools.server", "vlah.tools.api"),
         # An import inside a function crosses the same line.
         (
             "vlah/tools/server.py",
@@ -72,6 +78,11 @@ def write_module(repository: Path, path: str, source: str) -> None:
         (
             "tests/unit/eval/test_eval.py",
             "from tests.unit.queue.test_queue import make_queue",
+            "tests/fixtures/",
+        ),
+        (
+            "tests/unit/queue/test_pool.py",
+            "from . import test_queue",
             "tests/fixtures/",
         ),
     ],
@@ -91,7 +102,11 @@ def test_an_import_across_a_boundary_is_reported(
         ("vlah/core/eval/ladder.py", "from vlah.core.queue import api"),
         ("vlah/core/eval/ladder.py", "from vlah.core.queue.api import TaskQueue"),
         ("vlah/core/queue/pool.py", "from vlah.core.queue.queue import claim_order"),
+        ("vlah/core/queue/pool.py", "from .queue import claim_order"),
         ("vlah/runtime/run.py", "from vlah.core.queue.queue import KeyValueTaskQueue"),
+        ("vlah/core/worker/loop.py", "from vlah.tools.api import ToolServer"),
+        ("vlah/tools/recording.py", "from vlah.tools.server import McpToolServer"),
+        ("vlah/runtime/demo.py", "from vlah.tools.server import McpToolServer"),
         # A component without an api.py has no inside to protect.
         ("vlah/adapters/harness/hook.py", "from vlah.core.worker.loop import run"),
         ("vlah/core/integrator/merge.py", "from testbed.integrator.core import merge"),

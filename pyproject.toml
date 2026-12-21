@@ -153,6 +153,9 @@ select = [
     "UP", "PGH", "RUF100", "T201", "G", "TD003",
 ]
 
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.Any".msg = "Name the concrete type; docs/coding_style.md, Typing."
 "typing.AnyStr".msg = "Name the concrete type; docs/coding_style.md, Typing."

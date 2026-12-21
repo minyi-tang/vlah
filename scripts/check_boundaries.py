@@ -11,6 +11,7 @@ import re
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
+from importlib.util import resolve_name
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,8 @@ MODEL_PACKAGES = (
     "anthropic",
     "openai",
 )
-COMPONENT_PATTERN = re.compile(r"vlah\.core\.(\w+)\.(\w+)")
+# A module inside a component. The tools are one too, though they live outside vlah/core/.
+COMPONENT_PATTERN = re.compile(r"(vlah\.core\.\w+|vlah\.tools)\.(\w+)")
 ADAPTER_PATH_PATTERN = re.compile(r"vlah/adapters/(\w+)/(\w+)/")
 ADAPTER_MODULE_PATTERN = re.compile(r"vlah\.adapters\.(\w+)\.(\w+)")
 TEST_MODULE_PATTERN = re.compile(r"tests\.(?:\w+\.)*test_\w+")
@@ -118,10 +120,12 @@ def explain_forbidden_import(
     elif (
         component_match is not None
         and component_match[2] != "api"
-        and not path.startswith((f"vlah/core/{component_match[1]}/", COMPOSITION_ROOT))
-        and (repository_root / "vlah/core" / component_match[1] / "api.py").is_file()
+        and not path.startswith(
+            (f"{component_match[1].replace('.', '/')}/", COMPOSITION_ROOT)
+        )
+        and is_module(f"{component_match[1]}.api", repository_root)
     ):
-        return f"import vlah.core.{component_match[1]}.api, not the component's inside"
+        return f"import {component_match[1]}.api, not the component's inside"
     elif (
         adapter_path_match is not None
         and adapter_module_match is not None
@@ -141,24 +145,28 @@ def is_module(name: str, repository_root: Path) -> bool:
 
 
 def read_imports(file: Path, repository_root: Path) -> Iterator[Import]:
-    path = file.relative_to(repository_root).as_posix()
+    path = file.relative_to(repository_root)
     for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             modules = {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+        elif isinstance(node, ast.ImportFrom):
+            # The dots of a relative import count from the file's own package.
+            source = resolve_name(
+                f"{'.' * node.level}{node.module or ''}", ".".join(path.parent.parts)
+            )
             # In "from vlah.core.eval import api" the name is itself a module.
             modules = {
                 (
-                    f"{node.module}.{alias.name}"
-                    if is_module(f"{node.module}.{alias.name}", repository_root)
-                    else node.module
+                    f"{source}.{alias.name}"
+                    if is_module(f"{source}.{alias.name}", repository_root)
+                    else source
                 )
                 for alias in node.names
             }
         else:
             continue
         for module in sorted(modules):
-            yield Import(path=path, line_number=node.lineno, module=module)
+            yield Import(path=path.as_posix(), line_number=node.lineno, module=module)
 
 
 def find_violations(
