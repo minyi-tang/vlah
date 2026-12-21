@@ -75,7 +75,7 @@ Rules of the coding style move into ruff where ruff has them. Two scripts cover 
 
 - **No review arrives**, because Copilot's credits are used up or GitHub is slow. The check fails after its waiting time. Running it again, asking the other reviewer, a review by a collaborator or the `review-waived` label gets the pull request moving.
 - **One reviewer gets stuck.** Once the waiting time is over, the other one's finished review is enough.
-- **A reviewer is wrong.** The author says why in the thread and resolves it. What Copilot or Codex thinks never blocks a merge, only an unanswered comment does. A person is different: when a collaborator requests changes, the check fails until they approve or a new commit is pushed.
+- **A reviewer is wrong.** The author says why in the thread and resolves it. No reviewer's opinion blocks a merge, only an unanswered comment. When a collaborator requests changes, GitHub shows it next to the merge button, and `AGENTS.md` tells agents not to merge over it.
 - **A design doc is written to satisfy the check.** The check sees only that every section has text. The review rules ask the reviewer to compare the design with the code.
 - **A pull request changes the rules it is judged by.** Copilot reads `AGENTS.md` from the pull request's own branch. The change is visible in the diff, and those files belong to the maintainers.
 - **A check itself is broken.** The two labels skip the design rule and the review rule. For anything else the maintainer removes the check from the required list.
