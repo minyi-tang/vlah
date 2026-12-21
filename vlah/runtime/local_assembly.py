@@ -11,7 +11,9 @@ The key-value store holds the queue, leases, budget meter, router and stop-rule
 state. herd.yaml's stores.key_value picks it: sqlite (the default) keeps it in
 <run root>/state.sqlite, and redis takes settings.url. Either survives the process,
 so a run can be resumed. baseline@0's calibration is measured once per run and kept
-in <run root>/calibration.json, so a resumed run spends no judge run on it.
+in <run root>/calibration.json, so a resumed run spends no judge run on it. Its daily
+scores on the judges below the top one are measured then too, and kept in
+<run root>/baseline-zero.json: no judge runs on baseline@0 once the run has started.
 
 Second real adapters (Kubernetes, S3, a second harness) come after H1 (D61).
 """
@@ -91,6 +93,7 @@ from vlah.roles.critic.holdout import (
 from vlah.runtime.assembly import RunComponents, RunContext
 from vlah.runtime.compose import compose_arm
 from vlah.runtime.driver import DriverLock
+from vlah.runtime.end_notice import NoticeRouter
 from vlah.runtime.herd import top_level_source
 from vlah.runtime.map_scripts import MAP_SCRIPTS_DIRECTORY, SandboxedScriptRunner
 from vlah.runtime.status import KeyValueQueueCounts
@@ -130,6 +133,9 @@ SUPPORTED_KEY_VALUE_STORES = ("sqlite", "redis")
 STATE_FILE_NAME = "state.sqlite"
 CALIBRATION_FILE_NAME = "calibration.json"
 CALIBRATION_ADAPTER = TypeAdapter(CoreCalibration)
+# baseline@0's daily scores on the judges below the top one, by source id.
+LOWER_LEVELS_FILE_NAME = "baseline-zero.json"
+LOWER_LEVELS_ADAPTER = TypeAdapter(dict[str, tuple[float, ...]])
 
 
 def free_port() -> int:
@@ -605,6 +611,35 @@ def run_calibration(
         return calibration
 
 
+def stored_lower_levels(path: Path) -> dict[str, tuple[float, ...]]:
+    if path.exists():
+        return LOWER_LEVELS_ADAPTER.validate_json(path.read_bytes())
+    else:
+        return {}
+
+
+def measure_lower_levels(
+    baseline_scores: CommandBaselineScores, lower_levels: tuple[str, ...], path: Path
+) -> None:
+    """baseline@0's daily scores on every judge below the top one, before the run starts.
+
+    Measured on the run's first start and read back after, as the calibration is.
+    Left to the first result that needs them, the eval client would run that judge
+    on baseline@0 from the supervisor's thread and wait for it. A judge that could
+    not score baseline@0 is not written down, so the next start asks it again.
+    """
+    scores = {
+        level: baseline_scores.baseline_zero(level, "dev") for level in lower_levels
+    }
+    known = {
+        level: per_seed for level, per_seed in scores.items() if per_seed is not None
+    }
+    if known and known != stored_lower_levels(path):
+        path.write_bytes(LOWER_LEVELS_ADAPTER.dump_json(known, indent=2))
+    else:
+        pass
+
+
 @dataclass(kw_only=True)
 class LocalRunParts:
     """What a run owns besides its components: the things close() must stop."""
@@ -781,19 +816,34 @@ class LocalAssembly:
                 self.integrator_sigma,
                 context.run_root / CALIBRATION_FILE_NAME,
             )
+            lower_levels = tuple(
+                source.id
+                for source in context.problem.sources
+                if source.mode == "pull" and source.id != top_level
+            )
+            lower_levels_path = context.run_root / LOWER_LEVELS_FILE_NAME
+            baseline_scores = CommandBaselineScores(
+                judges=judges,
+                baseline_directory=baseline_directory,
+                blackboard=blackboard,
+                # Unanswered, the eval client would run the judge on baseline@0
+                # again, on the supervisor's thread, and wait for it.
+                measured={
+                    (top_level, "dev"): calibration.per_seed,
+                    (top_level, "audit"): calibration.audit_per_seed,
+                    **{
+                        (level, "dev"): per_seed
+                        for level, per_seed in stored_lower_levels(
+                            lower_levels_path
+                        ).items()
+                        if level in lower_levels
+                    },
+                },
+            )
+            measure_lower_levels(baseline_scores, lower_levels, lower_levels_path)
             return EvaluationSetup(
                 sources=tuple(judges[source.id] for source in context.problem.sources),
-                baseline_scores=CommandBaselineScores(
-                    judges=judges,
-                    baseline_directory=baseline_directory,
-                    blackboard=blackboard,
-                    # Unanswered, the eval client would run the judge on baseline@0
-                    # again, on the supervisor's thread, and wait for it.
-                    measured={
-                        (top_level, "dev"): calibration.per_seed,
-                        (top_level, "audit"): calibration.audit_per_seed,
-                    },
-                ),
+                baseline_scores=baseline_scores,
                 calibration=calibration,
                 integrator_params=integrator_params(context.params, context.arm),
                 recorder=None,
@@ -877,7 +927,9 @@ class LocalAssembly:
             clock=context.clock,
             top_level=top_level,
         )
-        router = KeyValueRouter(
+        # The tool servers and the fan-out ask this one, so a session can be shown
+        # the end-of-run notice where it is shown interrupts.
+        rule_router = KeyValueRouter(
             store=store,
             leases=leases,
             indexer=indexer,
@@ -885,6 +937,7 @@ class LocalAssembly:
             params=context.params,
             clock=context.clock,
         )
+        router = NoticeRouter(router=rule_router)
         meter = KeyValueBudgetMeter(store=store, limits=problem.limits)
         gate_runner = CommandGateRunner(problem_root=problem.root)
         eval_service = LadderEvalService(
@@ -958,7 +1011,8 @@ class LocalAssembly:
             blackboard=blackboard,
             indexer=indexer,
             budget=meter,
-            router=router,
+            # The interrupt counts are the rules'; the notice is not one of them.
+            router=rule_router,
             top_level=top_level,
         )
         if evaluation.verdict_judge is None:
@@ -1018,6 +1072,7 @@ class LocalAssembly:
             count_queued_tasks=KeyValueQueueCounts(
                 task_queue=task_queue, compose_queue=compose_queue
             ),
+            end_notices=router,
             critic=critic,
         )
 

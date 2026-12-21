@@ -33,6 +33,7 @@ from vlah.core.worker.loop import InterruptInbox, WorkerDeps
 from vlah.ports.executor import Handle
 from vlah.roles.critic.holdout import HoldoutCritic
 from vlah.runtime.assembly import RunComponents, RunContext
+from vlah.runtime.end_notice import end_notice_lead_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,22 @@ class Supervisor:
             self.inbox.post(interrupt)
         return []
 
+    def notify_of_the_end(self, now_seconds: float) -> list[Event]:
+        """Once, some minutes before the time limit: ask every session for its
+        claim while it can still write one (#201)."""
+        notices = self.components.end_notices
+        lead_seconds = end_notice_lead_seconds(self.context.duration_seconds)
+        if notices is None or now_seconds < self.deadline_seconds - lead_seconds:
+            pass
+        elif notices.post(self.deadline_seconds, now_seconds):
+            logger.info(
+                f"run {self.context.run_id} ends in "
+                f"{self.deadline_seconds - now_seconds:.0f} s; sessions were told"
+            )
+        else:
+            pass
+        return []
+
     def tick_eval(self, now_seconds: float) -> list[Event]:
         return list(self.components.eval_service.tick())
 
@@ -188,6 +205,7 @@ class Supervisor:
             self.supervise_workers,
             self.reclaim_leases,
             self.deliver_overdue,
+            self.notify_of_the_end,
             self.tick_eval,
             self.tick_critic,
             self.tick_integrator,

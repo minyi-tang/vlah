@@ -386,6 +386,7 @@ class LocalHerd:
         stop_signal: threading.Event,
         unclaimed_ends: UnclaimedEnds,
         is_compose: bool,
+        run_ends_at_seconds: float,
     ) -> WorkerDeps:
         context = self.context
         view = (
@@ -414,6 +415,7 @@ class LocalHerd:
                 indexer=components.indexer,
                 arm=context.arm,
                 params=context.params,
+                run_ends_at_seconds=run_ends_at_seconds,
             ),
             inbox=inbox,
             unclaimed_ends=unclaimed_ends,
@@ -462,6 +464,11 @@ class LocalHerd:
         inbox = InterruptInbox()
         stop_signal = threading.Event()
         unclaimed_ends = UnclaimedEnds()
+        started_seconds = (
+            context.clock.now_seconds()
+            if self.started_seconds is None
+            else self.started_seconds
+        )
         slots = tuple(
             WorkerSlot(
                 agent=agent,
@@ -473,6 +480,7 @@ class LocalHerd:
                     stop_signal,
                     unclaimed_ends,
                     is_compose,
+                    started_seconds + context.duration_seconds,
                 ),
                 is_compose=is_compose,
             )
@@ -491,11 +499,7 @@ class LocalHerd:
             inbox=inbox,
             runner=self.runner,
             stop_signal=stop_signal,
-            started_seconds=(
-                context.clock.now_seconds()
-                if self.started_seconds is None
-                else self.started_seconds
-            ),
+            started_seconds=started_seconds,
         )
         run = HerdRun(
             context=context,
