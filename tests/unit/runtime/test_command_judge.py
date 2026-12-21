@@ -1,6 +1,7 @@
 """The command judge: a shell command as a SignalSource, and baseline scores from it."""
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from vlah.core.types.candidates import CandidateManifest
 from vlah.core.types.clock import FakeClock
 from vlah.core.types.ids import ActorId
 from vlah.core.types.sources import ScoreResult, SourceBudget, SourceDecl
-from vlah.ports.signal_source import CandidateRef
+from vlah.ports.signal_source import CandidateRef, Dataset
 
 pytestmark = pytest.mark.runtime
 
@@ -48,6 +49,44 @@ print(json.dumps({
     "problem_root": os.environ["VLAH_PROBLEM_ROOT"],
     "hash": os.environ["VLAH_CANDIDATE_HASH"],
 }))
+"""
+# Each command logs its start and its end. A candidate holding the file
+# hold-for-gate runs until the test opens the gate. Any other waits until its
+# wave of WAVE_SIZE commands has started, then OVERFLOW_WAIT_SECONDS for one
+# more: a judge that starts too few never fills the wave, and one that starts
+# too many shows the extra start before the wave ends.
+FLIGHT_SCRIPT = """\
+import json, math, os, time
+from pathlib import Path
+problem_root = Path(os.environ["VLAH_PROBLEM_ROOT"])
+flight_log = problem_root / "flight.log"
+name = os.environ["VLAH_CANDIDATE_HASH"] + " " + os.environ["VLAH_DATASET"]
+wave_size = int(os.environ["WAVE_SIZE"])
+
+def started():
+    lines = flight_log.read_text().splitlines()
+    return [line for line in lines if line.startswith("start ")]
+
+def wait_until(is_met, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while not is_met() and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+with flight_log.open("a") as flight:
+    flight.write(f"start {name}\\n")
+if (Path.cwd() / "hold-for-gate").exists():
+    wait_until((problem_root / "gate-open").exists, 15)
+else:
+    own_number = started().index(f"start {name}") + 1
+    wave_end = math.ceil(own_number / wave_size) * wave_size
+    wait_until(lambda: len(started()) >= wave_end, 15)
+    wait_until(
+        lambda: len(started()) > wave_end,
+        float(os.environ["OVERFLOW_WAIT_SECONDS"]),
+    )
+with flight_log.open("a") as flight:
+    flight.write(f"end {name}\\n")
+print(json.dumps({"score": 0.5}))
 """
 POLL_TIMEOUT_SECONDS = 20.0
 
@@ -80,6 +119,46 @@ def make_judge(tmp_path: Path) -> CommandJudge:
         clock=FakeClock(),
         log_directory=tmp_path / "judges",
     )
+
+
+def make_flight_judge(
+    tmp_path: Path,
+    concurrency: int | None,
+    wave_size: int,
+    overflow_wait_seconds: float,
+) -> CommandJudge:
+    problem_root = tmp_path / "problem"
+    problem_root.mkdir()
+    (problem_root / "judge.py").write_text(FLIGHT_SCRIPT, encoding="utf-8")
+    return CommandJudge(
+        source_declaration=RUBRIC.model_copy(update={"concurrency": concurrency}),
+        command="python3 {problem_root}/judge.py",
+        problem_root=problem_root,
+        clock=FakeClock(),
+        environment={
+            "WAVE_SIZE": str(wave_size),
+            "OVERFLOW_WAIT_SECONDS": str(overflow_wait_seconds),
+        },
+    )
+
+
+def measure_baseline_on_a_thread(
+    judge: CommandJudge, tmp_path: Path, dataset: Dataset
+) -> threading.Thread:
+    baseline = tmp_path / "baseline0"
+    baseline.mkdir()
+    thread = threading.Thread(
+        target=judge.measure_directory, args=(baseline, dataset), daemon=True
+    )
+    thread.start()
+    return thread
+
+
+def wait_for_waiting_runs(judge: CommandJudge, waiting_count: int) -> None:
+    deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
+    while len(judge.slots.waiting) != waiting_count:
+        assert time.monotonic() < deadline, f"never saw {waiting_count} runs waiting"
+        time.sleep(0.01)
 
 
 def wait_for(judge: CommandJudge, job_id: str) -> ScoreResult:
@@ -183,3 +262,67 @@ def test_a_repeat_after_a_void_run_runs_the_command_again(tmp_path: Path) -> Non
     assert again.value == 0.7 and again.is_cached is False
     repeat = wait_for(judge, judge.submit(candidate, WORKER, "baseline@0", "audit"))
     assert repeat.value == 0.7 and repeat.is_cached is True
+
+
+@pytest.mark.parametrize(
+    ("concurrency", "run_count", "expected_in_flight"),
+    [(1, 3, 1), (2, 4, 2), (None, 3, 3)],
+)
+def test_no_more_commands_run_at_a_time_than_the_source_declares(
+    tmp_path: Path, concurrency: int | None, run_count: int, expected_in_flight: int
+) -> None:
+    """A judge that declared concurrency 1 had one command started per waiting
+    candidate, all at once (#196). Without a declared limit they still all run."""
+    judge = make_flight_judge(
+        tmp_path, concurrency, wave_size=expected_in_flight, overflow_wait_seconds=0.3
+    )
+    direct = measure_baseline_on_a_thread(judge, tmp_path, "dev")
+    job_ids = [
+        judge.submit(
+            candidate_at(tmp_path, 0.5, name=f"c{number}"), WORKER, "baseline@0", "dev"
+        )
+        for number in range(run_count - 1)
+    ]
+    for job_id in job_ids:
+        assert wait_for(judge, job_id).value == 0.5
+    direct.join(POLL_TIMEOUT_SECONDS)
+    assert not direct.is_alive()
+    in_flight, most_in_flight = 0, 0
+    for line in (tmp_path / "problem" / "flight.log").read_text().splitlines():
+        in_flight += 1 if line.startswith("start ") else -1
+        most_in_flight = max(most_in_flight, in_flight)
+    assert most_in_flight == expected_in_flight
+
+
+def test_a_waiting_run_takes_its_turn_by_who_asked_for_it(tmp_path: Path) -> None:
+    """While the one slot is taken, the herd's own run goes first, then the audit
+    run, then the daily runs in the order they were submitted (#196)."""
+    judge = make_flight_judge(
+        tmp_path, concurrency=1, wave_size=1, overflow_wait_seconds=0.0
+    )
+    holder = candidate_at(tmp_path, 0.5, name="holder")
+    (holder.payload_directory / "hold-for-gate").touch()
+    job_ids = [judge.submit(holder, WORKER, "baseline@0", "dev")]
+    wait_for_waiting_runs(judge, 0)
+    waiting_runs: tuple[tuple[str, Dataset], ...] = (
+        ("daily1", "dev"),
+        ("daily2", "dev"),
+        ("audit1", "audit"),
+    )
+    for name, dataset in waiting_runs:
+        candidate = candidate_at(tmp_path, 0.5, name=name)
+        job_ids.append(judge.submit(candidate, WORKER, "baseline@0", dataset))
+    direct = measure_baseline_on_a_thread(judge, tmp_path, "audit")
+    wait_for_waiting_runs(judge, 4)
+    (tmp_path / "problem" / "gate-open").touch()
+    for job_id in job_ids:
+        assert wait_for(judge, job_id).value == 0.5
+    direct.join(POLL_TIMEOUT_SECONDS)
+    flight = (tmp_path / "problem" / "flight.log").read_text().splitlines()
+    assert [line for line in flight if line.startswith("start ")] == [
+        "start holder-hash dev",
+        "start baseline audit",
+        "start audit1-hash audit",
+        "start daily1-hash dev",
+        "start daily2-hash dev",
+    ]

@@ -19,6 +19,12 @@ Each run happens on its own thread, so submit returns at once and poll answers
 when the command has finished. A repeat of a candidate on the same dataset is
 answered from the first run and marked is_cached (TB section 11.3), so the eval
 client charges nothing for it; after a void run, a repeat runs the command again.
+
+At most the declaration's concurrency commands run at a time; without one there
+is no limit. A run that has to wait for a slot goes by who asked for it: the
+herd's own runs through measure_directory (calibration, the sealed verdict), then
+audit runs, then daily runs, and in order of arrival among equals. The timeout
+covers the command's own run, not the wait.
 """
 
 import logging
@@ -28,6 +34,7 @@ import subprocess
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -43,6 +50,11 @@ logger = logging.getLogger(__name__)
 BASELINE_ZERO = "baseline@0"
 DEFAULT_TIMEOUT_SECONDS = 3600.0
 OUTPUT_TAIL_CHARACTERS = 2000
+
+RunTurn = Literal["direct", "audit", "daily"]
+# A spot check gates the merges before it and the verdict gates the end of the
+# run, so neither waits behind the workers' daily runs.
+TURN_ORDER: dict[RunTurn, int] = {"direct": 0, "audit": 1, "daily": 2}
 
 
 class JudgeOutput(BaseModel):
@@ -102,6 +114,53 @@ class JudgeRun:
     dataset: Dataset
 
 
+@dataclass(frozen=True, order=True, kw_only=True)
+class SlotTicket:
+    """A run's place among the waiting runs: by turn, then by arrival."""
+
+    turn_order: int
+    arrival_number: int
+
+
+@dataclass(kw_only=True)
+class RunSlots:
+    """How many commands one judge runs at a time; a limit of None is no limit."""
+
+    limit: int | None
+    running_count: int = 0
+    arrival_count: int = 0
+    waiting: list[SlotTicket] = field(default_factory=list[SlotTicket])
+    condition: threading.Condition = field(default_factory=threading.Condition)
+
+    def enter(self, turn: RunTurn) -> SlotTicket:
+        """Take a place among the waiting runs, on the caller's thread: arrival
+        is the order of the calls, not of the threads that run the commands."""
+        with self.condition:
+            self.arrival_count += 1
+            ticket = SlotTicket(
+                turn_order=TURN_ORDER[turn], arrival_number=self.arrival_count
+            )
+            self.waiting.append(ticket)
+            return ticket
+
+    def wait_for(self, ticket: SlotTicket) -> None:
+        """Block until a slot is free and no waiting run goes before this one."""
+        with self.condition:
+            while self.limit is not None and (
+                self.running_count >= self.limit or min(self.waiting) != ticket
+            ):
+                self.condition.wait()
+            self.waiting.remove(ticket)
+            self.running_count += 1
+            # With a second slot free, the next run in line can start as well.
+            self.condition.notify_all()
+
+    def leave(self) -> None:
+        with self.condition:
+            self.running_count -= 1
+            self.condition.notify_all()
+
+
 @dataclass(kw_only=True)
 class CommandJudge:
     """SignalSource over a shell command (quickstart section 4)."""
@@ -122,6 +181,10 @@ class CommandJudge:
     repeat_of: dict[str, str] = field(default_factory=dict[str, str])
     lock: threading.Lock = field(default_factory=threading.Lock)
     job_count: int = 0
+    slots: RunSlots = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.slots = RunSlots(limit=self.source_declaration.concurrency)
 
     @property
     def declaration(self) -> SourceDecl:
@@ -174,6 +237,14 @@ class CommandJudge:
         else:
             return parse_judge_output(completed.stdout)
 
+    def measure_in_turn(self, run: JudgeRun, ticket: SlotTicket) -> ScoreResult:
+        """Wait for the run's slot, then run the command; the timeout starts then."""
+        self.slots.wait_for(ticket)
+        try:
+            return self.measure(run)
+        finally:
+            self.slots.leave()
+
     def log(self, run: JudgeRun, stdout: str, stderr: str) -> None:
         if self.log_directory is None:
             return
@@ -188,15 +259,17 @@ class CommandJudge:
     def measure_directory(
         self, directory: Path, dataset: Dataset, baseline: str = BASELINE_ZERO
     ) -> ScoreResult:
-        """Score a directory now, outside the queue: the baseline's calibration."""
-        return self.measure(
+        """Score a directory for the herd itself, ahead of every submitted run:
+        the baseline's calibration and the sealed verdict. Blocks until scored."""
+        return self.measure_in_turn(
             JudgeRun(
                 candidate_directory=directory,
                 candidate_hash="baseline",
                 actor=ActorId("integrator"),
                 baseline=baseline,
                 dataset=dataset,
-            )
+            ),
+            self.slots.enter("direct"),
         )
 
     def submit(
@@ -228,14 +301,18 @@ class CommandJudge:
                 baseline=baseline,
                 dataset=dataset,
             )
+            ticket = self.slots.enter("audit" if dataset == "audit" else "daily")
             thread = threading.Thread(
-                target=self.run_job, args=(job_id, run), name=job_id, daemon=True
+                target=self.run_job,
+                args=(job_id, run, ticket),
+                name=job_id,
+                daemon=True,
             )
             thread.start()
             return job_id
 
-    def run_job(self, job_id: str, run: JudgeRun) -> None:
-        result = self.measure(run)
+    def run_job(self, job_id: str, run: JudgeRun, ticket: SlotTicket) -> None:
+        result = self.measure_in_turn(run, ticket)
         with self.lock:
             self.results[job_id] = result
         logger.info(
