@@ -73,6 +73,21 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+  # The default selection again on macOS, testbed tests included. There a worker
+  # runs under sandbox-exec, which several tests replace with a passthrough on
+  # Linux, so the macOS sandbox profile is exercised only here. One Python version
+  # keeps the job short.
+  test-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --all-packages
+      - run: uv run pytest
+
   # Filled in by the testbed agents (issue #10): TB section 11.9 scripted self-checks, no LLM.
   testbed-selfcheck:
     runs-on: ubuntu-latest
