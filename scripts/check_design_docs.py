@@ -12,7 +12,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from scripts.markdown_sections import read_sections, read_visible_text
+from scripts.markdown_sections import drop_comments, read_sections
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 DESIGNS_DIRECTORY = "docs/designs"
@@ -48,7 +48,7 @@ def find_name_problems(name: str) -> list[str]:
 def find_problems(name: str, markdown: str) -> list[str]:
     """Say what a design doc still lacks, one sentence per problem."""
     problems = find_name_problems(name)
-    if STATUS_PATTERN.search(read_visible_text(markdown)) is None:
+    if STATUS_PATTERN.search(drop_comments(markdown)) is None:
         problems.append(
             "add a status line under the title: - **Status:** Proposed, Accepted, "
             "or Superseded by [title](file.md)"

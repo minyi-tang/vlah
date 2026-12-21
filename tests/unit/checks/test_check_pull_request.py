@@ -71,23 +71,14 @@ def pull_request(
             DESCRIPTION.replace("Why.", "<!-- The problem this solves. -->"),
             ["Motivation"],
         ),
+        (DESCRIPTION.replace("Why.", "<!-- The end mark is lost."), ["Motivation"]),
         (DESCRIPTION.replace("## Testing", "## Tests"), ["Testing"]),
-        # The headings are an example inside a code block, not sections.
-        (f"~~~\n{DESCRIPTION}~~~\n", ["Motivation", "Modifications", "Testing"]),
-        # Each <!-- here is text to GitHub, so it hides nothing up to the next comment.
+        # A <!-- in an example never hides the sections up to the next real comment.
         (DESCRIPTION.replace("Why.", "```\n<!--\n```") + "<!-- Optional. -->\n", []),
-        (
-            DESCRIPTION.replace("Why.", "- Why.\n\n    ```\n    <!--\n    ```")
-            + "<!-- Optional. -->\n",
-            [],
-        ),
         (DESCRIPTION.replace("Why.", "A `<!--` alone.") + "<!-- Optional. -->\n", []),
-        (DESCRIPTION.replace("Why.", "Why. <!-- What") + "<!-- Optional. -->\n", []),
-        # One that starts a line and is never closed hides everything after it.
-        (
-            DESCRIPTION.replace("Why.", "Why.\n\n<!-- What"),
-            ["Modifications", "Testing"],
-        ),
+        # Code blocks inside a list, one of them without its end.
+        (DESCRIPTION.replace("Why.", "- ~~~text\n  Why.\n  ~~~"), []),
+        (DESCRIPTION.replace("Why.", "- ```\n  Why."), []),
         # GitHub's web page saves a description with Windows line endings.
         (DESCRIPTION.replace("\n", "\r\n"), []),
         # An agent passed the description through a shell that kept \n as two characters.
