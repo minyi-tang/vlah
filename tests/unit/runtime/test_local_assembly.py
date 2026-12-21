@@ -2,9 +2,11 @@
 
 import dataclasses
 import json
+import shlex
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from random import Random
 
@@ -22,10 +24,13 @@ from vlah.adapters.harness.claude_code.harness import ClaudeCodeHarness
 from vlah.adapters.harness.scripted.harness import ScriptedWorkerHarness
 from vlah.adapters.store.redis.store import RedisKeyValueStore
 from vlah.arms.config import PRESETS
+from vlah.core.eval.api import EvalRequest
 from vlah.core.integrator.service import HerdIntegrator
 from vlah.core.problem.api import AdapterChoice, Problem
 from vlah.core.problem.loader import load_problem
+from vlah.core.types.candidates import CandidateManifest
 from vlah.core.types.clock import FakeClock
+from vlah.core.types.events import ResultReady
 from vlah.core.types.ids import ActorId
 from vlah.core.types.params import EgressPolicy
 from vlah.core.types.tasks import Task
@@ -46,6 +51,9 @@ pytestmark = pytest.mark.runtime
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SETUP = REPO_ROOT / "examples" / "prompt_optimization" / "setup.py"
 BASELINE_DAILY_SCORE = 0.125
+# What a tick that asked the judge for baseline@0 again would wait.
+SLOW_BASELINE_SECONDS = 5
+RESULT_WAIT_SECONDS = 20.0
 
 
 def example_problem(tmp_path: Path) -> Path:
@@ -179,6 +187,85 @@ def test_a_rebuilt_run_keeps_its_store_and_its_calibration(tmp_path: Path) -> No
         assert (context.run_root / "state.sqlite").is_file()
     finally:
         second_assembly.close()
+
+
+def test_a_slow_judge_does_not_hold_up_a_tick_for_baseline_zero(tmp_path: Path) -> None:
+    """The first result to need pairing made the eval client score baseline@0 again,
+    on the supervisor's thread; behind a judge that queues its runs the loop stood
+    still for eight minutes (#196). Once this run is built its judge records any run
+    on baseline@0 and then sleeps, so only ticks that never ask for one pair the
+    result without leaving the record."""
+    root = example_problem(tmp_path)
+    problem = load_problem(root)
+    run_is_built = tmp_path / "run-is-built"
+    baseline_scored_again = tmp_path / "baseline-scored-again"
+    slow_judges = {
+        source_id: judge.model_copy(
+            update={
+                "command": (
+                    f'if [ "$VLAH_CANDIDATE_HASH" = baseline ] '
+                    f"&& [ -e {shlex.quote(str(run_is_built))} ]; then "
+                    f"touch {shlex.quote(str(baseline_scored_again))}; "
+                    f"sleep {SLOW_BASELINE_SECONDS}; fi; {judge.command}"
+                )
+            }
+        )
+        for source_id, judge in problem.herd_config.judges.items()
+    }
+    context = run_context(
+        dataclasses.replace(
+            problem,
+            herd_config=problem.herd_config.model_copy(update={"judges": slow_judges}),
+        ),
+        root / ".herd" / "runs" / "r-1",
+    )
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    (candidate / "prompt.md").write_text(
+        (root / "target" / "prompt.md").read_text(encoding="utf-8")
+        + "\nApologize, then offer a refund.\n",
+        encoding="utf-8",
+    )
+    manifest = CandidateManifest(
+        kind="artifact",
+        target="baseline@0",
+        approach="a-01",
+        author=ActorId("worker-01"),
+        created_at=0.0,
+    )
+    (candidate / "manifest.yaml").write_text(
+        yaml.safe_dump(manifest.model_dump(mode="json")), encoding="utf-8"
+    )
+    assembly = LocalAssembly(allow_unenforced_egress=True)
+    try:
+        components = assembly.build(context)
+        assert isinstance(components.integrator, HerdIntegrator)
+        calibration = components.integrator.calibration
+        run_is_built.touch()
+        response = components.eval_service.request(
+            EvalRequest(
+                candidate_directory=candidate,
+                predictions={"rubric": BASELINE_DAILY_SCORE},
+                rationale="worker-01 adds one line to the prompt",
+            ),
+            ActorId("worker-01"),
+        )
+        assert response.status == "queued", response
+        results: list[ResultReady] = []
+        deadline = time.monotonic() + RESULT_WAIT_SECONDS
+        while not results and time.monotonic() < deadline:
+            results = [
+                event.data
+                for event in components.eval_service.tick()
+                if isinstance(event.data, ResultReady)
+            ]
+            time.sleep(0.05)
+        assert results, "the judge never scored the candidate"
+        paired = results[0].paired
+        assert paired is not None and paired.n_items == len(calibration.per_seed)
+        assert not baseline_scored_again.exists()
+    finally:
+        assembly.close()
 
 
 def test_a_new_run_refuses_keys_an_earlier_run_left_under_its_id(
