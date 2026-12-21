@@ -40,7 +40,8 @@ uv run pytest                              # default selection: -m "not slow"
 uv run pytest --cov                        # the same, with line and branch coverage; CI's coverage job enforces a floor on the total
 uv run pytest -m "l0 and <component>"      # your L0 assertions, e.g. -m "l0 and queue"
 uv run pytest -m smoke                     # must stay green on every PR
-uv run pytest -m slow                      # long or real-time tests, run on purpose
+uv run pytest -m slow                      # long or real-time tests, run on purpose; some start real model sessions if a model CLI is installed
+uv run pytest -m slow tests/e2e            # a scripted herd through vlah run: about three minutes, no model
 uv run pytest -m infra                     # the local track's stack tests; need Docker (kind for the Kubernetes ones)
 ```
 
@@ -84,6 +85,7 @@ Component markers: `blackboard indexer queue eval router tools executor harness 
 | `tests/unit/<component>/` (repo root) | that component |
 | `tests/l0/test_l0_<NN>.py` (repo root) | the component listed in #9's table (the Foundation creates them as stubs) |
 | `tests/smoke/`, `tests/contract/`, `tests/fixtures/` (repo root) | Foundation |
+| `tests/e2e/` (repo root) | maintainers: whole runs through the command line, marked `slow` |
 | `AGENTS.md`, `CONTRIBUTING.md`, `docs/coding_style.md`, `docs/spec/`, `docs/interfaces.md`, CI, pre-commit (repo root) | maintainers (open an issue to change them) |
 | `docs/DECISIONS.md` (repo root) | everyone (append rows) |
 
