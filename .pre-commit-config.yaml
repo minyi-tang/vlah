@@ -65,3 +65,10 @@ repos:
         language: system
         types: [markdown]
         files: ^docs/
+      # Check only. A design doc needs a dated name, a status and text in every
+      # required section; docs/designs/README.md describes the rule.
+      - id: design-docs
+        name: design docs are named, dated and filled in
+        entry: python3 -m scripts.check_design_docs
+        language: system
+        files: ^docs/designs/.*\.md$
