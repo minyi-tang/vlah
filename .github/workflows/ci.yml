@@ -51,6 +51,8 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
+    env:
+      COVERAGE_FILE: .coverage.test-${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -58,11 +60,19 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-packages
       # Default selection is `-m "not slow"` (pyproject). Testbed tests run in their own job.
-      - run: uv run pytest --ignore=tests/testbed
+      - run: uv run pytest --ignore=tests/testbed --cov --cov-report=
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-test-${{ matrix.python }}
+          path: .coverage.test-*
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Filled in by the testbed agents (issue #10): TB section 11.9 scripted self-checks, no LLM.
   testbed-selfcheck:
     runs-on: ubuntu-latest
+    env:
+      COVERAGE_FILE: .coverage.testbed
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -70,15 +80,23 @@ jobs:
       - name: Testbed self-checks
         run: |
           if [ -d tests/testbed ]; then
-            uv run pytest tests/testbed
+            uv run pytest tests/testbed --cov --cov-report=
           else
             echo "tests/testbed does not exist yet (see issue #10); skipping."
           fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-testbed
+          path: .coverage.testbed
+          include-hidden-files: true
+          if-no-files-found: error
 
   # Wave L (#127): the local track's stack tests need Docker. Default pytest runs
   # exclude them (-m "not slow and not infra"); this job runs them on purpose.
   infra:
     runs-on: ubuntu-latest
+    env:
+      COVERAGE_FILE: .coverage.infra
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -86,7 +104,73 @@ jobs:
       - name: Build the worker image
         run: docker build -t vlah-worker:dev -f deploy/worker/Dockerfile .
       # Only tests/infra: the testbed's modules need its packages (--all-packages).
-      - run: uv run pytest -m infra tests/infra
+      - run: uv run pytest -m infra tests/infra --cov --cov-report=
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-infra
+          path: .coverage.infra
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # The test jobs above each measure line and branch coverage of vlah/ and testbed/
+  # (settings in pyproject.toml). This job adds their files together, writes the
+  # table to the run's summary page, and fails when the total is below the floor.
+  # Code that runs in a worker subprocess or a container is not measured.
+  coverage:
+    needs: [test, testbed-selfcheck, infra]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Percent of lines and branches. Raise it as coverage rises; never lower it
+      # to get a pull request through. It lives here, not in pyproject.toml,
+      # because pytest-cov would apply it to every partial run as well.
+      COVERAGE_FLOOR: "80"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --all-packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - run: uv run coverage combine
+      - name: Write the total and the files below full coverage to the summary
+        run: |
+          {
+            echo "## Coverage: $(uv run coverage report --format=total)% (floor ${COVERAGE_FLOOR}%)"
+            echo
+            uv run coverage report --format=markdown --skip-covered
+          } >> "$GITHUB_STEP_SUMMARY"
+      - run: uv run coverage html --skip-covered
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-html
+          path: htmlcov/
+          retention-days: 14
+      - name: Fail when total coverage is below the floor
+        run: uv run coverage report --format=total --fail-under="$COVERAGE_FLOOR"
+
+  # The dev UI (ui/): its replay unit tests, the type check and production build,
+  # and the browser test, which serves the page with Vite and drives it in
+  # headless Chromium.
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
 
   # Guardrail for issue #10: hidden testbed material must never be committed.
   no-hidden-material:
