@@ -150,7 +150,7 @@ judges:
   harness_bench: {command: "private/run_bench.sh"}
 ```
 
-A command judge runs in a checkout of the candidate. It must print one JSON line, `{"score": 0.634}`, or `{"score": 0.634, "n": 3, "ci": 0.01}` if it repeats internally. For a judge that is a service, a query or a person, write a small adapter class instead; see [Plug in your judge](sdk.md#plug-in-your-judge).
+A command judge runs in a checkout of the candidate. It must print one JSON line, `{"score": 0.634}`, or `{"score": 0.634, "n": 3, "ci": 0.01}` if it repeats internally. When it cannot score the candidate, it says why with `"outcome"` beside `"score": null`, in a name of its own such as `build_failed` or `lint_failed`, and the reason under `"error"`; the worker is told, and the run is not repeated. Whatever it prints under `"report"` is written into the candidate's `result.json` for the workers to read, with a score or without one: any JSON, such as a row per test case, token counts or a build log. Nothing else it prints is shown to workers, so keep hidden data out of the report. When the failure is the judge's own, such as a rate limit or a busy machine, it exits with 75 or prints the outcome `infrastructure_error`: the herd runs the command again, three times in all, and does not count the failure against the candidate. For a judge that is a service, a query or a person, write a small adapter class instead; see [Plug in your judge](sdk.md#plug-in-your-judge).
 
 ## 5. Agree the charter
 
