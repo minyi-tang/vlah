@@ -138,6 +138,7 @@ cost_machine_hours: 1
 trust: 0.9
 readable_by: [critic]      # workers can't see how it is computed
 noise: {n_for_ci: 3}       # repeat runs needed for a confidence interval
+concurrency: 2             # at most two runs at a time; leave it out for no limit
 ```
 
 Then tell VLAH how to run each judge, in `herd.yaml`:
