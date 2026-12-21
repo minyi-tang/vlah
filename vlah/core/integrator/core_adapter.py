@@ -35,8 +35,10 @@ class CoreCalibration:
 
     per_seed and score are baseline@0's top-level daily scores; audit_per_seed its
     audit-set scores, or None when the core should measure them at the first spot
-    check; sigma_dev and sigma_audit are the measurement noise of the two sets. The
-    runtime reads them from the judge's calibration; tests make them up.
+    check; sigma_dev and sigma_audit are the measurement noise of the two sets, and 0
+    means none was calibrated: the core then uses the standard error of each
+    difference a spot check compares. The runtime reads them from the judge's
+    calibration; tests make them up.
     """
 
     per_seed: tuple[float, ...]
