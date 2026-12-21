@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# A pull request's older runs are cancelled when it gets a new commit. A run on main
+# is never cancelled: each commit there has a group of its own, so every merge ends
+# with a finished run even when merges land close together.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   distributions:
