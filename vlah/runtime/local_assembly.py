@@ -93,6 +93,7 @@ from vlah.roles.critic.holdout import (
 from vlah.runtime.assembly import RunComponents, RunContext
 from vlah.runtime.compose import compose_arm
 from vlah.runtime.driver import DriverLock
+from vlah.runtime.end_notice import NoticeRouter
 from vlah.runtime.herd import top_level_source
 from vlah.runtime.map_scripts import MAP_SCRIPTS_DIRECTORY, SandboxedScriptRunner
 from vlah.runtime.status import KeyValueQueueCounts
@@ -907,7 +908,9 @@ class LocalAssembly:
             clock=context.clock,
             top_level=top_level,
         )
-        router = KeyValueRouter(
+        # The tool servers and the fan-out ask this one, so a session can be shown
+        # the end-of-run notice where it is shown interrupts.
+        rule_router = KeyValueRouter(
             store=store,
             leases=leases,
             indexer=indexer,
@@ -915,6 +918,7 @@ class LocalAssembly:
             params=context.params,
             clock=context.clock,
         )
+        router = NoticeRouter(router=rule_router)
         meter = KeyValueBudgetMeter(store=store, limits=problem.limits)
         gate_runner = CommandGateRunner(problem_root=problem.root)
         eval_service = LadderEvalService(
@@ -988,7 +992,8 @@ class LocalAssembly:
             blackboard=blackboard,
             indexer=indexer,
             budget=meter,
-            router=router,
+            # The interrupt counts are the rules'; the notice is not one of them.
+            router=rule_router,
             top_level=top_level,
         )
         if evaluation.verdict_judge is None:
@@ -1048,6 +1053,7 @@ class LocalAssembly:
             count_queued_tasks=KeyValueQueueCounts(
                 task_queue=task_queue, compose_queue=compose_queue
             ),
+            end_notices=router,
             critic=critic,
         )
 
