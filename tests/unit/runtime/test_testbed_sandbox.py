@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 from dataclasses import dataclass, replace
 from pathlib import Path
 from random import Random
@@ -32,10 +33,23 @@ from vlah.runtime.map_scripts import SandboxedScriptRunner
 from vlah.runtime.testbed_assembly import TestbedAssembly as ArmAssembly
 from vlah.runtime.testbed_problem import SLOW_ADAPTER
 from vlah.runtime.testbed_sandbox import TestbedSandbox as WorkerSandbox
-from vlah.runtime.testbed_sandbox import stage_worker_runtime
+from vlah.runtime.testbed_sandbox import (
+    linked_library_names,
+    loaded_libraries,
+    stage_worker_runtime,
+)
 from vlah.runtime.testbed_workers import TestbedHarness as WorkerHarness
 
 pytestmark = pytest.mark.runtime
+
+# otool and cc come with Xcode's command line tools, which a Mac can lack.
+HAS_DEVELOPER_TOOLS = (
+    sys.platform == "darwin"
+    and subprocess.run(
+        ["xcode-select", "--print-path"], capture_output=True, check=False
+    ).returncode
+    == 0
+)
 
 READ_PROBE = """import json, os, subprocess, sys
 from pathlib import Path
@@ -234,6 +248,120 @@ def test_worker_cannot_plant_git_settings_the_driver_would_run(tmp_path: Path) -
         "move git directory",
         "move target",
     ]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt is a macOS boundary")
+def test_worker_can_load_the_libraries_its_interpreter_links_to(tmp_path: Path) -> None:
+    """With Homebrew's Python every session died at import ssl: that Python loads
+    OpenSSL and SQLite from other Homebrew packages, which the worker could not read."""
+    worker = tmp_path / "worker"
+    worker.mkdir()
+    sandbox = WorkerSandbox(
+        clock=FakeClock(),
+        work_directory=tmp_path / "egress",
+        worker_runtime=stage_worker_runtime(tmp_path / "worker-runtime"),
+    )
+    try:
+        wrapped = sandbox.wrap(
+            ActorId("worker-01"),
+            (sys.executable, "-c", "import sqlite3, ssl"),
+            {
+                "PATH": os.environ["PATH"],
+                "VLAH_SANDBOX": str(worker),
+                "HOME": str(worker / ".home"),
+                "TMPDIR": str(worker / ".tmp"),
+            },
+            EgressPolicy(),
+        )
+        completed = subprocess.run(
+            wrapped.argv,
+            env=wrapped.env,
+            cwd=worker,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        sandbox.close()
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.skipif(not HAS_DEVELOPER_TOOLS, reason="otool comes with Xcode's tools")
+def test_linked_library_names_are_the_ones_otool_lists() -> None:
+    """The sandbox reads a binary's load commands itself to find the libraries to
+    allow; otool is the system's reader of the same commands. /bin/ls is a universal
+    binary and the interpreter's files are single-architecture ones."""
+    binaries = [
+        Path("/bin/ls"),
+        Path(sys.executable).resolve(),
+        *Path(sysconfig.get_path("stdlib"), "lib-dynload").glob("*.so"),
+    ]
+    for binary in binaries:
+        listing = subprocess.run(
+            ["otool", "-arch", "all", "-L", str(binary)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        listed = {
+            line.strip().rsplit(" (compatibility", 1)[0]
+            for line in listing.splitlines()
+            if line.startswith("\t")
+        }
+        assert linked_library_names(binary) == listed, binary
+
+
+@pytest.mark.skipif(not HAS_DEVELOPER_TOOLS, reason="cc comes with Xcode's tools")
+def test_loaded_libraries_follow_every_way_one_library_loads_another(
+    tmp_path: Path,
+) -> None:
+    """The loader also opens what a library itself loads, named by full path or
+    relative to the library's own folder, and loaded plainly, weakly, re-exported or
+    upward. A worker whose sandbox misses one of them cannot start."""
+    source = tmp_path / "empty.c"
+    source.write_text("")
+    near = tmp_path / "near"
+    far = tmp_path / "far"
+    near.mkdir()
+    far.mkdir()
+
+    def build(library: Path, install_name: str, *linker_arguments: str) -> None:
+        subprocess.run(
+            [
+                "cc",
+                "-dynamiclib",
+                str(source),
+                "-o",
+                str(library),
+                "-install_name",
+                install_name,
+                *linker_arguments,
+            ],
+            capture_output=True,
+            check=True,
+        )
+
+    far_libraries = [
+        far / f"lib{name}.dylib" for name in ("leaf", "weak", "reexported", "upward")
+    ]
+    leaf, weak, reexported, upward = far_libraries
+    for library in far_libraries:
+        build(library, str(library))
+    sibling = near / "libsibling.dylib"
+    build(sibling, "@loader_path/libsibling.dylib", str(leaf))
+    root = near / "libroot.dylib"
+    build(
+        root,
+        str(root),
+        str(sibling),
+        f"-Wl,-weak_library,{weak}",
+        f"-Wl,-reexport_library,{reexported}",
+        f"-Wl,-upward_library,{upward}",
+    )
+    assert loaded_libraries([root]) == tuple(
+        sorted(library.resolve() for library in (*far_libraries, sibling))
+    )
 
 
 @pytest.mark.parametrize("layer", ["none", "linux-namespaces"])
