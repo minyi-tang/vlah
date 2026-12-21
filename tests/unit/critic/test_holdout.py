@@ -3,6 +3,7 @@ the sealed verdict (D34, D66, D72)."""
 
 import dataclasses
 import json
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,6 +56,8 @@ SMALL_GAIN = (0.1, 0.3, -0.1, 0.2, 0.0)
 DELIVERABLE = BaselineRecord(k=2, parent=1, candidates=("c1", "c2"), created_ts=0.0)
 RUN_TICKS_PER_CANDIDATE = 6
 RUN_SECONDS = 86400.0
+# How long a verdict run waits for the others before the test fails.
+MEETING_SECONDS = 30.0
 
 
 def scored_candidate(
@@ -192,12 +195,33 @@ class JudgeRun:
 class ScriptedVerdictJudge:
     values: tuple[float | None, ...]
     runs: list[JudgeRun] = field(default_factory=list[JudgeRun])
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
     def measure_directory(
         self, directory: Path, dataset: Dataset, baseline: str
     ) -> ScoreResult:
-        self.runs.append(JudgeRun(dataset=dataset, baseline=baseline))
-        return ScoreResult(value=self.values[len(self.runs) - 1], n=1)
+        # The verdict's runs arrive together, each on its own thread.
+        with self.lock:
+            self.runs.append(JudgeRun(dataset=dataset, baseline=baseline))
+            return ScoreResult(value=self.values[len(self.runs) - 1], n=1)
+
+
+@dataclass(kw_only=True)
+class MeetingVerdictJudge:
+    """Answers a run only once run_count runs are in flight at the same time."""
+
+    run_count: int
+    meeting: threading.Barrier = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.meeting = threading.Barrier(self.run_count, timeout=MEETING_SECONDS)
+
+    def measure_directory(
+        self, directory: Path, dataset: Dataset, baseline: str
+    ) -> ScoreResult:
+        # Raises BrokenBarrierError when the runs come one after another.
+        self.meeting.wait()
+        return ScoreResult(value=0.5, n=1)
 
 
 @dataclass(kw_only=True)
@@ -247,6 +271,20 @@ def test_the_verdict_split_is_sealed_during_the_run_and_used_once_after(
     with pytest.raises(RuntimeError, match="once"):
         critic.score_verdict(DELIVERABLE)
     assert len(judge.runs) == 5
+
+
+def test_the_verdict_runs_are_in_flight_together(tmp_path: Path) -> None:
+    """Closeout waits for the slowest verdict run, not for the sum of them (#196)."""
+    params = Params()
+    recorded = RecordedHoldout()
+    verdict = SealedVerdict(
+        judge=MeetingVerdictJudge(run_count=params.verdict_repeat_count),
+        repeat_count=params.verdict_repeat_count,
+        deliverable_directory=lambda deliverable: tmp_path / "deliverable",
+        metrics=recorded,
+    )
+    assert verdict.score(DELIVERABLE) == pytest.approx(0.5)
+    assert recorded.scores == [pytest.approx(0.5)]
 
 
 def chained_candidate(

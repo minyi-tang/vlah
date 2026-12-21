@@ -17,7 +17,8 @@ baseline). A result on any other baseline goes on unchecked.
 
 holdout_verdict, the verdict split, after the run. It stays sealed until the Critic
 has stopped; then the deliverable is scored verdict_repeat_count times, once per
-run, and the mean is recorded as the run's holdout score. The eval client's
+run and all started together, and the mean is recorded as the run's holdout score:
+the judge decides how many of them it runs at a time. The eval client's
 RemeasureRequest cannot name the verdict split at all, so no role reaches it during
 the run.
 """
@@ -26,6 +27,7 @@ import logging
 import math
 import statistics
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -141,17 +143,26 @@ class SealedVerdict:
     is_used: bool = False
 
     def score(self, deliverable: BaselineRecord) -> float | None:
-        """The mean of the scored runs; a void run is not run again (n is fixed)."""
+        """The mean of the scored runs; a void run is not run again (n is fixed).
+
+        The runs are started together and the call returns when the last has
+        answered, so closeout waits for the slowest run and not for their sum.
+        """
         if self.is_used:
             raise RuntimeError("the verdict split is used once per run (D72)")
         else:
             self.is_used = True
         directory = self.deliverable_directory(deliverable)
         baseline = f"{BASELINE_PREFIX}{deliverable.k}"
-        scores = [
-            self.judge.measure_directory(directory, "judge", baseline).value
-            for _ in range(self.repeat_count)
-        ]
+        with ThreadPoolExecutor(
+            max_workers=self.repeat_count, thread_name_prefix="verdict"
+        ) as runs:
+            started = [
+                runs.submit(self.judge.measure_directory, directory, "judge", baseline)
+                for _ in range(self.repeat_count)
+            ]
+            # A judge that raised raises here, after every run has finished.
+            scores = [run.result().value for run in started]
         measured = [score for score in scores if score is not None]
         if not measured:
             logger.error(

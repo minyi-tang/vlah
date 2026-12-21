@@ -28,6 +28,7 @@ from vlah.core.types.params import Params
 from vlah.ports.executor import Executor
 from vlah.ports.harness import Harness
 from vlah.roles.critic.holdout import HoldoutCritic
+from vlah.runtime.end_notice import NoticeRouter
 from vlah.runtime.isolation import ViewPublisher
 from vlah.tools.api import ToolServer
 
@@ -92,6 +93,9 @@ class RunComponents:
     # None: verified claims go straight to the Integrator and nothing in the run
     # scores the verdict split (D66).
     critic: HoldoutCritic | None = None
+    # The router the tool servers ask, where it can also show the end-of-run
+    # notice (#201); None: sessions get no notice before the time limit.
+    end_notices: NoticeRouter | None = None
 
 
 class Assembly(Protocol):
