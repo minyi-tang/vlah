@@ -103,7 +103,10 @@ def read_progress(
     working: set[str] = set()
     for review in reviews:
         login = review["user"]["login"]
-        if review["commit_id"] != pull_request.head_commit:
+        # GitHub files a reply in a thread as a review of the latest commit, but without
+        # a summary. A comment review that lacks one does not count, to be safe.
+        may_be_reply = review["state"] == "COMMENTED" and not review["body"]
+        if review["commit_id"] != pull_request.head_commit or may_be_reply:
             pass
         elif login == COPILOT_LOGIN:
             if review["body"].startswith(COPILOT_REVIEW_MARKER):

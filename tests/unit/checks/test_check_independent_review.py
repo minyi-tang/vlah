@@ -64,8 +64,11 @@ def codex_comment(
         # Copilot posts a failure as a review. Nobody has read the code then.
         (review(COPILOT, body="Copilot was unable to review this pull request"), set()),
         (review(COPILOT, body="<!-- ccr-overview-v2 -->", commit=OLDER), set()),
-        (review(CODEX), {"Codex"}),
-        (review("colleague", association="COLLABORATOR"), {"colleague"}),
+        (review(CODEX, body="### Codex Review"), {"Codex"}),
+        (review("colleague", association="COLLABORATOR", body="Fine."), {"colleague"}),
+        # GitHub files a reply in a thread as a review of the latest commit.
+        (review("colleague", association="COLLABORATOR"), set()),
+        (review(CODEX), set()),
         (
             review("colleague", association="COLLABORATOR", state="APPROVED"),
             {"colleague"},
@@ -78,8 +81,8 @@ def codex_comment(
             review("colleague", association="COLLABORATOR", state="DISMISSED"),
             set(),
         ),
-        (review("author", association="OWNER"), set()),
-        (review("stranger"), set()),
+        (review("author", association="OWNER", body="Fine."), set()),
+        (review("stranger", body="Fine."), set()),
     ],
 )
 def test_only_an_independent_review_of_the_latest_commit_counts(
@@ -198,7 +201,8 @@ def test_a_reviewer_that_never_finishes_holds_nobody_up_for_good(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    answer_polls(monkeypatch, ([review(CODEX)], [], "in_progress"))
+    codex_review = review(CODEX, body="### Codex Review")
+    answer_polls(monkeypatch, ([codex_review], [], "in_progress"))
     assert check_independent_review.main([]) == 0
     assert "Still at work: Copilot" in capsys.readouterr().out
 
