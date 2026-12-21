@@ -74,12 +74,18 @@ def pull_request(
         (DESCRIPTION.replace("## Testing", "## Tests"), ["Testing"]),
         # The headings are an example inside a code block, not sections.
         (f"~~~\n{DESCRIPTION}~~~\n", ["Motivation", "Modifications", "Testing"]),
-        # Code that shows a comment is text, and hides nothing up to the next comment.
+        # Each <!-- here is text to GitHub, so it hides nothing up to the next comment.
         (DESCRIPTION.replace("Why.", "```\n<!--\n```") + "<!-- Optional. -->\n", []),
-        (DESCRIPTION.replace("Why.", "A `<!--` alone.") + "<!-- Optional. -->\n", []),
-        # GitHub shows nothing after a comment that is never closed.
         (
-            DESCRIPTION.replace("Why.", "Why. <!-- What"),
+            DESCRIPTION.replace("Why.", "- Why.\n\n    ```\n    <!--\n    ```")
+            + "<!-- Optional. -->\n",
+            [],
+        ),
+        (DESCRIPTION.replace("Why.", "A `<!--` alone.") + "<!-- Optional. -->\n", []),
+        (DESCRIPTION.replace("Why.", "Why. <!-- What") + "<!-- Optional. -->\n", []),
+        # One that starts a line and is never closed hides everything after it.
+        (
+            DESCRIPTION.replace("Why.", "Why.\n\n<!-- What"),
             ["Modifications", "Testing"],
         ),
         # GitHub's web page saves a description with Windows line endings.

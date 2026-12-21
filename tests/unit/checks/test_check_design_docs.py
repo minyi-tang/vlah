@@ -32,6 +32,13 @@ DESIGNS_DIRECTORY = Path(__file__).resolve().parents[3] / "docs" / "designs"
         (NAME, DESIGN.replace("Proposed", "Done"), "status line"),
         (
             NAME,
+            DESIGN.replace(
+                "- **Status:** Proposed", "<!--\n- **Status:** Proposed\n-->"
+            ),
+            "status line",
+        ),
+        (
+            NAME,
             DESIGN.replace("## Failure modes", "### Failure modes"),
             "add the section",
         ),
