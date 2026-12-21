@@ -6,7 +6,8 @@ rank, first to last:
 1. results verified at some level in the agent's approach;
 2. dead ends in the agent's approach;
 3. insights from other approaches;
-4. everything else.
+4. everything else, which includes an executor stub: it says a session was
+   interrupted, not that the approach failed (D77).
 Ties go to the most recent change, then the id, so a diff is deterministic for a
 given state, cursor and working set. Lines are added while they fit in max_tokens
 with the closing "N more, use search" line reserved.
@@ -15,7 +16,7 @@ with the closing "N more, use search" line reserved.
 from dataclasses import dataclass
 
 from vlah.core.indexer.api import Diff, DiffItem, WorkingSet
-from vlah.core.indexer.state import ClaimRecord
+from vlah.core.indexer.state import ClaimRecord, is_stub
 from vlah.core.types.ids import ActorId
 from vlah.core.types.states import VERIFIED_PREFIX
 from vlah.core.types.tokens import count_tokens
@@ -40,7 +41,7 @@ def rank_of(record: ClaimRecord, working_set: WorkingSet) -> int:
         and record.status.startswith(VERIFIED_PREFIX)
     ):
         return 1
-    elif claim.type == "dead_end" and same_approach:
+    elif claim.type == "dead_end" and same_approach and not is_stub(claim):
         return 2
     elif claim.type == "insight" and not same_approach:
         return 3

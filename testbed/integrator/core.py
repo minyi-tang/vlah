@@ -593,10 +593,17 @@ class IntegratorCore:
             return
         self.finish_audit(from_k, to_k, task.get("final", False))
 
-    def threshold(self) -> float:
+    def noise(self, dataset: str, difference: dict) -> float:
+        """The calibrated sigma of a dataset. A calibration that has none (0, as for a baseline
+        that scores the same on every seed) takes the standard error of the difference itself.
+        """
+        calibrated = self.audit_sigma.get(dataset) or 0.0
+        return calibrated if calibrated > 0 else difference["se"]
+
+    def threshold(self, dev_paired: dict, audit_paired: dict) -> float:
+        """How far apart a segment's dev and audit differences may be: audit_k times their noise."""
         return self.cfg.audit_k * math.sqrt(
-            self.audit_sigma.get("dev", 0.0) ** 2
-            + self.audit_sigma.get("audit", 0.0) ** 2
+            self.noise("dev", dev_paired) ** 2 + self.noise("audit", audit_paired) ** 2
         )
 
     def discrepancy(self, from_k: int, to_k: int):
@@ -607,7 +614,7 @@ class IntegratorCore:
 
     def finish_audit(self, from_k: int, to_k: int, final: bool):
         dev_paired, audit_paired, gap = self.discrepancy(from_k, to_k)
-        audit_threshold = self.threshold()
+        audit_threshold = self.threshold(dev_paired, audit_paired)
         flagged = gap > audit_threshold + AUDIT_GAP_TOLERANCE
         self.emit(
             "audit_checked",
@@ -640,10 +647,8 @@ class IntegratorCore:
                 ):
                     break  # cannot narrow further: drop the whole remaining segment
                 return
-            if (
-                self.discrepancy(low_k, mid_k)[2]
-                > self.threshold() + AUDIT_GAP_TOLERANCE
-            ):
+            dev_paired, audit_paired, gap = self.discrepancy(low_k, mid_k)
+            if gap > self.threshold(dev_paired, audit_paired) + AUDIT_GAP_TOLERANCE:
                 high_k = mid_k
             else:
                 low_k = mid_k
