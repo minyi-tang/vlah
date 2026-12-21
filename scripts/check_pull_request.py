@@ -119,11 +119,14 @@ def is_contract(changed_file: ChangedFile) -> bool:
 def count_source_lines(
     changed_files: tuple[ChangedFile, ...], prefixes: tuple[str, ...]
 ) -> int:
+    """Count a moved file when its old place or its new one has the prefix."""
     return sum(
         changed_file.changed_line_count
         for changed_file in changed_files
-        if changed_file.paths[-1].startswith(prefixes)
-        and not changed_file.paths[-1].endswith(NOT_SOURCE_SUFFIXES)
+        if any(
+            path.startswith(prefixes) and not path.endswith(NOT_SOURCE_SUFFIXES)
+            for path in changed_file.paths
+        )
     )
 
 
@@ -159,7 +162,10 @@ def find_contract_problems(pull_request: PullRequest) -> list[str]:
             changed_file.changed_line_count
             for changed_file in pull_request.changed_files
             if not is_contract(changed_file)
-            and not changed_file.paths[-1].startswith(CONTRACT_COMPANION_PREFIXES)
+            and not all(
+                path.startswith(CONTRACT_COMPANION_PREFIXES)
+                for path in changed_file.paths
+            )
         )
         if other_line_count > CONTRACT_OTHER_LINES_ALLOWED:
             problems.append(

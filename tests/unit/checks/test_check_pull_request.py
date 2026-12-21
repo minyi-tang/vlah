@@ -74,6 +74,14 @@ def pull_request(
         (DESCRIPTION.replace("## Testing", "## Tests"), ["Testing"]),
         # The headings are an example inside a code block, not sections.
         (f"~~~\n{DESCRIPTION}~~~\n", ["Motivation", "Modifications", "Testing"]),
+        # Code that shows a comment is text, and hides nothing up to the next comment.
+        (DESCRIPTION.replace("Why.", "```\n<!--\n```") + "<!-- Optional. -->\n", []),
+        (DESCRIPTION.replace("Why.", "A `<!--` alone.") + "<!-- Optional. -->\n", []),
+        # GitHub shows nothing after a comment that is never closed.
+        (
+            DESCRIPTION.replace("Why.", "Why. <!-- What"),
+            ["Modifications", "Testing"],
+        ),
         # An agent passed the description through a shell that kept \n as two characters.
         (DESCRIPTION.replace("\n", "\\n"), ["Motivation", "Modifications", "Testing"]),
     ],
@@ -101,6 +109,16 @@ def test_description_needs_text_in_every_required_section(
         ((changed("ui/src/city.ts", SOURCE_LINE_LIMIT - 1),), 0),
         ((changed("ui/src/city.ts", SOURCE_LINE_LIMIT),), 1),
         ((changed("vlah/core/queue/queue.py", SOURCE_LINE_LIMIT),), 2),
+        # Moving code out of the trusted core changes the trusted core.
+        (
+            (
+                ChangedFile(
+                    paths=("vlah/core/queue/lease.py", "vlah/adapters/signal/lease.py"),
+                    changed_line_count=TRUSTED_CORE_LINE_LIMIT,
+                ),
+            ),
+            1,
+        ),
         ((changed("vlah/ports/store.py", 1),), 1),
         ((changed("vlah/adapters/executor/sandbox/api.py", 1),), 1),
         (
