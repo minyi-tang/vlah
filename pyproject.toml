@@ -26,6 +26,7 @@ dev = [
     "pre-commit>=3.8",
     "pyright>=1.1.380",
     "pytest>=8.2",
+    "pytest-cov>=7.0",
     "pytest-timeout>=2.3",
     "ruff>=0.6",
 ]
@@ -89,6 +90,17 @@ markers = [
     "kubernetes: L-04 #131",
     "critic: W2-05 #121",
 ]
+
+# Coverage is measured only when asked for (`pytest --cov`). CI collects it in each
+# test job and the coverage job combines the files and reports the total.
+[tool.coverage.run]
+source = ["vlah", "testbed"]
+omit = ["testbed/hatch_build.py"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+precision = 1
 
 # Formatting is black + isort and linting is ruff with its default rules, all via pre-commit
 # (.pre-commit-config.yaml).
