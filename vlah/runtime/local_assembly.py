@@ -549,7 +549,12 @@ class DeliverableFiles:
 def calibrate(
     judge: CommandJudge, baseline_directory: Path, sigma: float | None
 ) -> CoreCalibration:
-    """baseline@0 on the top judge, daily and audit sets; the noise from its seeds."""
+    """baseline@0 on the top judge, daily and audit sets; the noise from its seeds.
+
+    A baseline that scores the same on every item has no spread, so its noise is 0.
+    The shared merger reads 0 as no calibrated noise and takes each spot check's
+    tolerance from the two differences it compares.
+    """
     daily = judge.measure_directory(baseline_directory, "dev")
     if daily.value is None or not daily.per_seed:
         raise ValueError(
@@ -565,6 +570,20 @@ def calibrate(
         if sigma is not None
         else (statistics.stdev(seeds) / len(seeds) ** 0.5 if len(seeds) > 1 else 0.0)
     )
+    one_score_sets = [
+        name
+        for name, scores in (("daily", daily.per_seed), ("audit", audit.per_seed))
+        if len(scores) == 1
+    ]
+    if sigma is None and one_score_sets:
+        # One score has no spread and no standard error, whatever the merger reads.
+        logger.warning(
+            f"{judge.declaration.id} gives one score for a run on the "
+            f"{' and '.join(one_score_sets)} set, so the spot check has no tolerance: "
+            "any difference between a segment's daily and audit gains removes its merges"
+        )
+    else:
+        pass
     return CoreCalibration(
         per_seed=seeds,
         score=daily.value,
