@@ -266,7 +266,8 @@ to retain overview, lineage and narrow-screen screenshots.
 
 `npm run test:recording` runs `tests/unit/observatory/`, which the repository's
 default `uv run pytest` and CI run too, so a change to the runtime that breaks the
-recorder fails there. The browser checks are run by hand.
+recorder fails there. CI's `ui` job runs the other three (`npm test`,
+`npm run build` and the browser checks) on every pull request.
 
 The checks cover schema failures, chronological projection, retained failures,
 actual multi-parent relationships, worker/session identity, where buildings stand
