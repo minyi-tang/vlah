@@ -113,6 +113,8 @@ def bound_name(node: ast.AST) -> str | None:
         return node.name
     elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
         return node.name
+    elif isinstance(node, ast.MatchMapping):
+        return node.rest
     else:
         return None
 

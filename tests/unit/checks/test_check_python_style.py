@@ -59,6 +59,7 @@ def test_a_comment_that_switches_a_check_off_gives_a_reason(
         "import pathlib as cfg\n",
         "from pathlib import Path as res\n",
         "match task:\n    case str() as c: ...\n",
+        "match task:\n    case {'mode': 'run', **cfg}: ...\n",
         "def judge(*args: int) -> None: ...\n",
         "del leases[agent]\n",
         "hasattr(store, 'path')\n",

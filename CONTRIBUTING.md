@@ -19,7 +19,7 @@ ruff's rules are listed one by one in [pyproject.toml](pyproject.toml), next to 
 - a function without full type hints, and vague types such as `Any` and `Callable`;
 - a direct read of the clock or of global randomness;
 - an error that is caught and dropped;
-- an import inside a function;
+- an import inside a function, or a relative one;
 - `print` outside a command-line program.
 
 These checks are specific to this repository:
