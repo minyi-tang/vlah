@@ -37,6 +37,7 @@ uv sync                                    # install, including dev tools
 uv run pre-commit run --all-files          # lint and format: black, isort, ruff, autoflake, repo checks
 uv run pyright                             # types (strict on vlah/core/types and vlah/ports)
 uv run pytest                              # default selection: -m "not slow"
+uv run pytest --cov                        # the same, with line and branch coverage; CI's coverage job enforces a floor on the total
 uv run pytest -m "l0 and <component>"      # your L0 assertions, e.g. -m "l0 and queue"
 uv run pytest -m smoke                     # must stay green on every PR
 uv run pytest -m slow                      # long or real-time tests, run on purpose
