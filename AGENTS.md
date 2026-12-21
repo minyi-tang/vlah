@@ -28,7 +28,7 @@ Before writing, modifying, or reviewing code, read and follow [docs/coding_style
 Before every commit, run `pre-commit run --all-files` and fix every failure. [CONTRIBUTING.md](CONTRIBUTING.md#set-up-lint) explains the checks.
 
 - Never skip or weaken a check to get it to pass: no `--no-verify`, no `SKIP=`, and no edits to `.pre-commit-config.yaml`, `scripts/check_*.py` or the lint and type settings in `pyproject.toml` unless that is the task.
-- `# noqa` and `# type: ignore` are for a rule that is wrong for that one line. Give the code and the reason, and list each new one under Open Questions in the pull request.
+- A comment that switches a check off, such as `# noqa` or `# type: ignore`, is for a rule that is wrong for that one line. Give the code and the reason, and list each new one under Open Questions in the pull request.
 - Fix violations of the custom checks by hand. Don't run `scripts/check_leading_underscore.py --fix` (it misses callers in other files), and use `else: pass` only when the other branch really does nothing.
 
 ## Commands

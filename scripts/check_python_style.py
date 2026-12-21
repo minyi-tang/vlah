@@ -24,8 +24,14 @@ PRODUCT_DIRECTORY = "vlah"
 # fences has to be able to name.
 BACKTICK_PATTERN = re.compile(r"(?<!`)`{1,2}(?!`)")
 # Such as noqa: BLE001 - the caller retries. The dash and the reason are what is missing.
+# ruff, pyright and coverage obey these comments, and ruff reads NOQA in any case.
 UNEXPLAINED_SUPPRESSION_PATTERN = re.compile(
-    r"#\s*(?:(?:(?:ruff|flake8):\s*)?noqa|(?:type|pyright):\s*ignore)(?!.* - \w)"
+    r"#\s*(?:(?:flake8:\s*)?noqa"
+    r"|ruff:\s*(?:noqa|ignore|file-ignore|disable)"
+    r"|(?:type|pyright):\s*ignore"
+    r"|pragma:\s*no\s+(?:cover|branch))"
+    r"(?!.* - \w)",
+    re.IGNORECASE,
 )
 # pyright accepts no reason in a comment that sets the rules for a whole file.
 RELAXED_FILE_PATTERN = re.compile(

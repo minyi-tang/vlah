@@ -28,7 +28,7 @@ These checks are specific to this repository:
 | --- | --- | --- |
 | `scripts/check_leading_underscore.py` | No leading `_` on class, function, or attribute names | `vlah/`, `tests/` |
 | `scripts/check_if_else.py` | Every `if` ends in an `else` | `vlah/` |
-| `scripts/check_python_style.py` | No backticks in comments or docstrings, and a reason on every `# noqa` or `# type: ignore` | `vlah/`, `tests/`, `scripts/` |
+| `scripts/check_python_style.py` | No backticks in comments or docstrings, and a reason on every comment that switches a check off, such as `# noqa` | `vlah/`, `tests/`, `scripts/` |
 | `scripts/check_python_style.py` | No clipped names such as `cfg`, no `del`, and no `hasattr` or `getattr` default | `vlah/` |
 | `scripts/check_boundaries.py` | Components import each other only through `api.py`, core code imports no adapter, and the other import rules in [AGENTS.md](AGENTS.md) | `vlah/`, `testbed/`, `tests/` |
 | `scripts/check_doc_headings.py` | Exactly one `#` heading and nothing deeper than `###` | `docs/` |
