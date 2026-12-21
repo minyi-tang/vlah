@@ -93,7 +93,10 @@ def read_progress(
     comments: list[GitHubComment],
     runs: list[GitHubRun],
 ) -> ReviewProgress:
-    """Sort what GitHub shows by reviewer. The runs are those of the latest commit."""
+    """Sort what GitHub shows by reviewer.
+
+    The reviews come oldest first. The runs are those of the latest commit.
+    """
     reviewers: set[str] = set()
     objectors: set[str] = set()
     working: set[str] = set()
@@ -115,7 +118,10 @@ def read_progress(
             pass
         elif review["state"] == "CHANGES_REQUESTED":
             objectors.add(login)
-        elif review["state"] in ("APPROVED", "COMMENTED"):
+        elif review["state"] == "APPROVED":
+            reviewers.add(login)
+            objectors.discard(login)
+        elif review["state"] == "COMMENTED":
             reviewers.add(login)
         else:
             pass
