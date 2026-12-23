@@ -61,10 +61,9 @@ import shlex
 import subprocess
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
@@ -301,6 +300,12 @@ class RunSlots:
             self.condition.notify_all()
 
 
+class RetryWait(Protocol):
+    def __call__(self, seconds: float, /) -> None:
+        """Let this much time pass before the command runs again."""
+        ...
+
+
 @dataclass(kw_only=True)
 class CommandJudge:
     """SignalSource over a shell command (quickstart section 4)."""
@@ -313,7 +318,7 @@ class CommandJudge:
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     log_directory: Path | None = None
     # How the judge waits between two runs of one command; tests pass their own.
-    wait: Callable[[float], None] = time.sleep
+    wait: RetryWait = time.sleep
     results: dict[str, ScoreResult] = field(default_factory=dict[str, ScoreResult])
     # The job that ran each candidate on each dataset; a void run does not count.
     first_job_by_key: dict[tuple[str, Dataset], str] = field(
