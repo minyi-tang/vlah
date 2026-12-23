@@ -83,12 +83,13 @@ repos:
         files: ^(vlah|tests|scripts)/
       # Check only. Which module may import which, from AGENTS.md. It reads the whole
       # tree each time, so an exception that nothing needs any more is reported too.
+      # pre-commit skips a hook when a commit only deletes files, but that can leave an
+      # exception behind, so this one always runs.
       - id: import-boundaries
         name: import boundaries between components
         entry: python3 scripts/check_boundaries.py
         language: system
-        types: [python]
-        files: ^(vlah|testbed|tests)/|^scripts/check_boundaries\.py$
+        always_run: true
         pass_filenames: false
       # Check only. Each doc must have exactly one H1 and may not go deeper
       # than H3 (#### is rejected). Headings inside fenced code blocks are
@@ -108,8 +109,8 @@ repos:
         files: ^docs/designs/.*\.md$
       # Check only. A setting, contract field or contract method needs a use outside
       # tests and test doubles. It reads the whole tree each time, so an exception that
-      # nothing needs any more is reported too. pre-commit skips a hook when a commit only
-      # deletes files, but the last use can go that way, so this one always runs.
+      # nothing needs any more is reported too. It always runs, because a commit that only
+      # deletes files can remove the last use.
       - id: unused-contracts
         name: settings and contract members are used in production
         entry: python3 scripts/check_unused_contracts.py
