@@ -13,6 +13,10 @@ Guide: CONTRIBUTING.md, section "Writing the description".
 
 <!-- What changes, grouped by idea rather than by file. Lead each point with the effect. Name a file only when it helps the reviewer find something. -->
 
+## Design
+
+<!-- Required for a crucial change: link its design doc, docs/designs/<date>-<name>.md. docs/designs/README.md says what counts as crucial. Delete this section if the change is not crucial. -->
+
 ## Related Issues
 
 <!-- Optional. For example "Fixes #123" or "Closes #456". -->

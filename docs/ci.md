@@ -68,7 +68,7 @@ These checks turn the house rules in AGENTS.md into R0. They follow P11: enforce
 | Rule | Check |
 |---|---|
 | Stay in your paths | Map each changed file to its owner with a machine-readable owners file, which CI checks against the table in AGENTS.md so the two can't drift. The file includes the shared paths (`docs/DECISIONS.md`) and the L0 file owners from #9. Fail if a pull request touches the paths of more than one owner, or touches maintainer paths, unless its description lists each extra path under an explicit override |
-| Contracts are frozen | A pull request that touches an `api.py`, `vlah/core/types/`, `vlah/ports/` or `vlah/arms/config.py` must have the `contract` label and touch nothing else |
+| Contracts are frozen | A pull request that touches an `api.py`, `vlah/core/types/`, `vlah/ports/` or `vlah/arms/config.py` must have the `contract` label and touch nothing else. **Enforced** by `scripts/check_pull_request.py`, which allows up to 20 other lines, plus tests, docs, `vlah/adapters/memory/` and `vlah/testing/` |
 | Components talk only through `api.py` | Outside `vlah/core/<x>/`, an import from `vlah.core.<x>` may name only `vlah.core.<x>.api` |
 | The testbed boundary | `testbed` never imports `vlah`; `vlah` imports only `testbed.integrator`; `vlah.core` never imports `vlah.adapters` |
 | Plain code keeps the books (D13) | The Indexer, Router, merge queue, Eval client, Budget meter and Integrator import neither the Model port nor any model SDK |

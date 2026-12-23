@@ -37,6 +37,15 @@ For package version updates and operator-only publication, follow
 - Keep one change per pull request. Split unrelated fixes and refactors into their own pull requests.
 - Run `pre-commit run --all-files` and fix every failure. Don't skip hooks.
 - Add or update tests for changed behavior, and update docs that describe it.
+- For a crucial change, write a design doc first. [docs/designs](docs/designs/README.md) says which changes are crucial and how to write one.
+
+CI also checks the pull request itself: the required sections have text, a crucial change links its design doc, and a frozen contract changes on its own under the `contract` label. To run that check before you open the pull request, commit your work, write the description to a file, and run:
+
+```bash
+python3 -m scripts.check_pull_request --body-file description.md
+```
+
+Editing the description or a label runs the check again. You don't need to push a commit.
 
 ### Title
 

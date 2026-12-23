@@ -86,8 +86,9 @@ Component markers: `blackboard indexer queue eval router tools executor harness 
 | `tests/l0/test_l0_<NN>.py` (repo root) | the component listed in #9's table (the Foundation creates them as stubs) |
 | `tests/smoke/`, `tests/contract/`, `tests/fixtures/` (repo root) | Foundation |
 | `tests/e2e/` (repo root) | maintainers: whole runs through the command line, marked `slow` |
-| `AGENTS.md`, `CONTRIBUTING.md`, `docs/coding_style.md`, `docs/spec/`, `docs/interfaces.md`, CI, pre-commit (repo root) | maintainers (open an issue to change them) |
+| `AGENTS.md`, `CONTRIBUTING.md`, `docs/coding_style.md`, `docs/spec/`, `docs/interfaces.md`, CI, pre-commit, `scripts/check_*.py` and `tests/unit/checks/` (repo root) | maintainers (open an issue to change them) |
 | `docs/DECISIONS.md` (repo root) | everyone (append rows) |
+| `docs/designs/<date>-<name>.md` (repo root) | the author of the change it describes |
 
 ## House rules
 
@@ -104,6 +105,8 @@ Component markers: `blackboard indexer queue eval router tools executor harness 
 8. **Done means:**
    - pre-commit, pyright, your unit tests and the smoke test pass;
    - your L0 assertions pass and are no longer `xfail`.
+
+9. **Crucial changes come with a design doc.** Write `docs/designs/<date>-<name>.md` before the code and link it in the pull request. [docs/designs/README.md](docs/designs/README.md) says which changes are crucial. If the code ends up different, update the design doc in the same pull request. Never add the `design-waived` label yourself: ask the maintainer.
 
 ## Invariants that never bend
 
