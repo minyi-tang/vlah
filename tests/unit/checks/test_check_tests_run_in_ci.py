@@ -157,6 +157,20 @@ def test_a_test_that_the_pytest_settings_leave_out_fails_the_check(
     assert problem == "tests/test_left_out.py::test_left_out: no job selects it"
 
 
+def test_pytest_addopts_counts_only_if_the_workflow_sets_it(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_in_every_job")
+    nightly_workflow = repository / WORKFLOWS[1]
+    nightly_workflow.write_text("env:\n  PYTEST_ADDOPTS: -k 1" + NIGHTLY_WORKFLOW)
+    run_by_no_job = {SKIPPED_BY_EVERY_JOB: "no key", SELECTED_BY_NO_JOB: "too slow"}
+    assert main(repository, run_by_no_job) == 1
+    problem, _ = capsys.readouterr().err.splitlines()
+    assert problem == "tests/test_tools.py::test_at_night[2]: no job selects it"
+
+
 def test_a_skip_that_depends_on_the_selection_counts(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -193,6 +207,9 @@ def test_a_file_that_hides_its_tests_stops_the_check(
     [
         "echo pytest -m cluster",
         "uv run pytest -m cluster --collect-only",
+        "uv run pytest -m cluster --co",
+        "uv run pytest -m cluster --setup-only",
+        "uv run pytest -m cluster --setup-plan",
         "time uv run pytest -m cluster",
     ],
 )

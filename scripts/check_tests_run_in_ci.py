@@ -4,7 +4,10 @@
 A job runs a test when one of its pytest commands selects the test and the job does not
 expect to skip it. The skips a job expects are in its EXPECTED_SKIPS, each by the reason
 on the skip marker. tests/conftest.py fails any other skip while the job runs. A test
-that no job can run is listed in RUN_BY_NO_JOB. It needs the project's environment:
+that no job can run is listed in RUN_BY_NO_JOB. The check does not see that an if:
+condition switches a job off. That is left to the reviewer.
+
+It needs the project's environment:
 
     uv run python -m scripts.check_tests_run_in_ci
 """
@@ -28,6 +31,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/nightly-kind.yml")
 # All of tests/, without the filters that the pytest settings apply by default.
 SELECT_EVERY_TEST = ["tests", "-o", "addopts=--import-mode=importlib"]
+# With one of these flags pytest ends without running a test.
+RUNS_NO_TEST = {"--collect-only", "--co", "--setup-only", "--setup-plan"}
 EXPECTED_SKIPS_VARIABLE = "EXPECTED_SKIPS"
 NO_SKIP_EXPECTED = "none"
 
@@ -94,33 +99,40 @@ def read_expected_skips(statement: str) -> dict[str, str]:
         )
 
 
-def runs_tests(words: list[str]) -> bool:
+def starts_pytest(words: list[str]) -> bool:
     """Whether the command is "uv run pytest ..." or "<python> -m pytest ..."."""
-    is_pytest = words[:3] == ["uv", "run", "pytest"] or words[1:3] == ["-m", "pytest"]
-    return is_pytest and "--collect-only" not in words
+    return words[:3] == ["uv", "run", "pytest"] or words[1:3] == ["-m", "pytest"]
 
 
 def read_pytest_commands(workflow: str) -> list[PytestCommand]:
     """Find the pytest commands in the text of a workflow file."""
     commands: list[PytestCommand] = []
-    for job_name, job in yaml.safe_load(workflow)["jobs"].items():
+    definition = yaml.safe_load(workflow)
+    for job_name, job in definition["jobs"].items():
         for step in job.get("steps", []):
-            environment = {**job.get("env", {}), **step.get("env", {})}
+            environment = {
+                **definition.get("env", {}),
+                **job.get("env", {}),
+                **step.get("env", {}),
+            }
+            # pytest itself puts these in front of the arguments of the command.
+            addopts = shlex.split(environment.get("PYTEST_ADDOPTS", ""))
             for line in step.get("run", "").replace("\\\n", " ").splitlines():
                 words = shlex.split(line, comments=True) if "pytest" in line else []
-                if runs_tests(words):
+                arguments = [*addopts, *words[3:]]
+                if starts_pytest(words) and RUNS_NO_TEST.isdisjoint(arguments):
                     commands.append(
                         PytestCommand(
                             job=job_name,
-                            arguments=words[3:],
+                            arguments=arguments,
                             statement=environment.get(EXPECTED_SKIPS_VARIABLE, ""),
                         )
                     )
                 elif "pytest" in words:
                     raise ValueError(
                         f"job {job_name}: this may not run any tests: {line.strip()}. "
-                        "Start it with uv run pytest or python -m pytest, and leave "
-                        "out --collect-only."
+                        "Start it with uv run pytest or python -m pytest, without "
+                        f"{', '.join(sorted(RUNS_NO_TEST))}."
                     )
                 else:
                     pass
@@ -132,6 +144,8 @@ def select_tests(
 ) -> dict[str, frozenset[str]]:
     """The tests that pytest selects with these arguments, each with its skip reasons."""
     os.chdir(repository_root)
+    # The arguments hold what the workflow sets. This is from the caller's shell.
+    os.environ.pop("PYTEST_ADDOPTS", None)
     # A skipped file hides its tests, so tests/conftest.py has to fail it here too.
     os.environ[EXPECTED_SKIPS_VARIABLE] = NO_SKIP_EXPECTED
     recorder = SelectionRecorder()
