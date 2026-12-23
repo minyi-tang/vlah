@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.fixtures.tools import free_port
+from vlah.adapters.store.git.store import GitVersionedStore
 from vlah.adapters.store.git_http.server import (
     GitHttpService,
     ServedGitHttp,
@@ -49,8 +50,8 @@ def git(
 
 def repository_of(view: StoreBlackboard | MirrorBlackboard) -> Path:
     store = view.store
-    assert hasattr(store, "repository_path")
-    return getattr(store, "repository_path")
+    assert isinstance(store, GitVersionedStore)
+    return store.repository_path
 
 
 @pytest.fixture
@@ -195,7 +196,7 @@ def test_b1_workers_cannot_read_each_others_views(
         agent: worker_view(blackboard, arm, RUN_ID, agent)
         for agent in (WORKER_ONE, WORKER_TWO)
     }
-    for agent, view in views.items():
+    for view in views.values():
         assert isinstance(view, MirrorBlackboard)
     accesses = {
         agent: served.service.register_view(RUN_ID, agent, repository_of(view))

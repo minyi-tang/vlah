@@ -1,4 +1,4 @@
-"""A whole run through `vlah run`, the way a user's dry run goes: scripted workers,
+"""A whole run through vlah run, the way a user's dry run goes: scripted workers,
 the local executor and this machine's own sandbox, and no model.
 
 The problem is the prompt-optimization example with a judge that reads each scripted
@@ -12,7 +12,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
@@ -73,7 +72,7 @@ def scripted_problem(tmp_path: Path) -> Path:
     subprocess.run([sys.executable, str(SETUP), str(root)], check=True)
     (root / "private" / "judge.py").write_text(FAKE_SCORE_JUDGE, encoding="utf-8")
     herd_path = root / "herd.yaml"
-    config: Any = yaml.safe_load(herd_path.read_text(encoding="utf-8"))
+    config = yaml.safe_load(herd_path.read_text(encoding="utf-8"))
     assert config["executor"]["kind"] == "local"
     config["harness"] = {"kind": "scripted", "settings": {"script": "submit_one"}}
     herd_path.write_text(yaml.safe_dump(config), encoding="utf-8")
@@ -106,9 +105,7 @@ def test_a_scripted_herd_runs_from_the_command_line_to_a_merged_deliverable(
 
     listed = vlah("events", str(root), "--run-id", RUN_ID, "--json")
     assert listed.returncode == 0, listed.stderr[-3000:]
-    events: list[dict[str, Any]] = [
-        json.loads(line) for line in listed.stdout.splitlines() if line.strip()
-    ]
+    events = [json.loads(line) for line in listed.stdout.splitlines() if line.strip()]
     assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
     submitters = {
         event["data"]["submitter"]
@@ -122,7 +119,7 @@ def test_a_scripted_herd_runs_from_the_command_line_to_a_merged_deliverable(
 
     reported = vlah("report", str(root), "--run-id", RUN_ID, "--json")
     assert reported.returncode == 0, reported.stderr[-3000:]
-    report: dict[str, Any] = json.loads(reported.stdout)
+    report = json.loads(reported.stdout)
     deliverable = report["deliverable"]
     assert report["run_id"] == RUN_ID
     assert deliverable["k"] >= 1 and deliverable["candidates"]

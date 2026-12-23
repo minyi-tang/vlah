@@ -54,7 +54,7 @@ def main(stdin: TextIO, stdout: TextIO, environment: Mapping[str, str]) -> int:
                 window_tokens=int(environment["VLAH_CONTEXT_WINDOW_TOKENS"])
             ),
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - a broken hook never blocks a worker
         print(f"vlah hook failed, letting the call through: {error}", file=sys.stderr)
         return 0
     if reason is not None:

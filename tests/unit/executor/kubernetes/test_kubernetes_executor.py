@@ -270,7 +270,9 @@ def test_names_and_pod_states_read_as_the_cluster_writes_them() -> None:
             memory="512m",
         )
     )
-    (container,) = pod_spec_of(manifest)["containers"]  # type: ignore[misc]
+    containers = pod_spec_of(manifest)["containers"]
+    assert isinstance(containers, list)
+    (container,) = containers
     assert isinstance(container, dict)
     assert container["resources"] == {
         "limits": {"memory": "512Mi"},
