@@ -43,6 +43,7 @@ uv run pytest -m smoke                     # must stay green on every PR
 uv run pytest -m slow                      # long or real-time tests, run on purpose; some start real model sessions if a model CLI is installed
 uv run pytest -m slow tests/e2e            # a scripted herd through vlah run: about three minutes, no model
 uv run pytest -m infra                     # the local track's stack tests; need Docker (kind for the Kubernetes ones)
+uv run python -m scripts.check_tests_run_in_ci   # finds a test that no CI job runs; see "Tests in CI" in CONTRIBUTING.md
 ```
 
 Component markers: `blackboard indexer queue eval router tools executor harness integrator budget runtime egress cli`.
@@ -86,7 +87,7 @@ Component markers: `blackboard indexer queue eval router tools executor harness 
 | `tests/l0/test_l0_<NN>.py` (repo root) | the component listed in #9's table (the Foundation creates them as stubs) |
 | `tests/smoke/`, `tests/contract/`, `tests/fixtures/` (repo root) | Foundation |
 | `tests/e2e/` (repo root) | maintainers: whole runs through the command line, marked `slow` |
-| `AGENTS.md`, `CONTRIBUTING.md`, `docs/coding_style.md`, `docs/spec/`, `docs/interfaces.md`, CI, pre-commit, `scripts/check_*.py` and `tests/unit/checks/` (repo root) | maintainers (open an issue to change them) |
+| `AGENTS.md`, `CONTRIBUTING.md`, `docs/coding_style.md`, `docs/spec/`, `docs/interfaces.md`, CI, pre-commit, `scripts/check_*.py`, `tests/conftest.py` and `tests/unit/checks/` (repo root) | maintainers (open an issue to change them) |
 | `docs/DECISIONS.md` (repo root) | everyone (append rows) |
 | `docs/designs/<date>-<name>.md` (repo root) | the author of the change it describes |
 
@@ -160,7 +161,7 @@ Report a problem when you can name the input, the timing or the failure that tri
 Each rule comes from a kind of bug that has reached `main`, most frequent first. If you rank findings, a problem under any of these rules is a P1, and a break of one of the "Invariants that never bend" is a P0.
 
 1. **Restart, replay and undo.** The driver can die between any two writes, and an event can arrive twice. After `vlah run --resume`, do the queue, the leases, the workspaces and the Indexer still agree? When a merge is reverted or a dead end is reinstated, is everything it caused undone as well?
-2. **Tests that can fail.** For each new test, find the line of code whose removal turns it red. If there is none, the test checks nothing. A new test folder or marker needs a CI job that runs it and does not skip it.
+2. **Tests that can fail.** For each new test, find the line of code whose removal turns it red. If there is none, the test checks nothing. A new test folder or marker needs a CI job that runs it and does not skip it. CI checks that, so question each new entry in `RUN_BY_NO_JOB` and `EXPECTED_SKIPS`.
 3. **Workers are not trusted.** A worker chooses its files, paths, links, git config, commit messages and tool arguments. Herd code must check these before it follows a link, runs a file or acts on an id. An error message must not tell a worker that a hidden file exists.
 4. **Shared state.** Find every thread and process that touches it. Reading a value and then acting on it has to be one `compare_and_set`, or happen under one lock.
 5. **One slow or failing item.** Nothing on the supervisor's loop or under a lock may wait for git, HTTP or a judge. One failing job must not stop the others. Every retry needs a pause and a limit.

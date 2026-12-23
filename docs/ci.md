@@ -56,6 +56,7 @@ Rules for every rung:
 
 - **Cheap before expensive.** R4 and R5 spend nothing unless R0–R3 are green on the same commit.
 - **R0–R3 are deterministic.** No retries. A flaky test is a bug in the test or a missing injected clock (house rule 4). It gets fixed, not rerun.
+- **No silent skips.** A job states which skips it expects and why, and any other skip fails it. A test that no job runs fails too, unless it is listed with a reason. **Enforced** by `tests/conftest.py` and `scripts/check_tests_run_in_ci.py`.
 - **R4 and R5 are stochastic.** They always report the number of batches and an interval, never a bare number (C3).
 - **Steps, not jobs.** R1's parts run as separate steps of one job, each with `if: ${{ !cancelled() }}`, so every failure shows on its own without adding billed minutes.
 
