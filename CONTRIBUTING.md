@@ -31,6 +31,7 @@ These checks are specific to this repository:
 | `scripts/check_python_style.py` | No backticks in comments or docstrings, and a reason on every comment that switches a check off, such as `# noqa` | `vlah/`, `tests/`, `scripts/` |
 | `scripts/check_python_style.py` | No clipped names such as `cfg`, no `del`, and no `hasattr` or `getattr` default | `vlah/` |
 | `scripts/check_boundaries.py` | Components import each other only through `api.py`, core code imports no adapter, and the other import rules in [AGENTS.md](AGENTS.md) | `vlah/`, `testbed/`, `tests/` |
+| `scripts/check_unused_contracts.py` | Production code uses every setting, contract field and contract method | `vlah/` |
 | `scripts/check_doc_headings.py` | Exactly one `#` heading and nothing deeper than `###` | `docs/` |
 
 The testbed keeps ruff's basic rules only.
@@ -38,6 +39,8 @@ The testbed keeps ruff's basic rules only.
 When a rule is wrong for one line, switch it off on that line and say why: `# noqa: BLE001 - a broken hook never blocks a worker`. Reviewers read each of these.
 
 The checks only report. Fix the code by hand. The `--fix` options are a last resort: the underscore fix misses callers in other files, and `else: pass` is not a substitute for a real `else` branch.
+
+`scripts/check_unused_contracts.py` compares names, not types, and a use in a test or a test double does not count. What it reports may stay in two cases: a later change will use it, as after a contract-only pull request, or the use is one the script can't see, such as a JSON dump. List it in `KNOWN_EXCEPTIONS` in the script, with the reason. Once production code reads the name, the check fails until the entry is removed.
 
 ## Coding style
 
