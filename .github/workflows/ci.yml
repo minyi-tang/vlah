@@ -15,6 +15,8 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Each job that runs pytest states in EXPECTED_SKIPS which skips it expects: the reason on
+# the skip marker, then why that is fine. Any other skip fails the test (tests/conftest.py).
 jobs:
   distributions:
     runs-on: ubuntu-latest
@@ -50,6 +52,9 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --locked --all-packages
       - run: uv run pyright
+      # Finds a test that no job runs, here or in nightly-kind.yml: none selects it, or
+      # every job that does expects to skip it.
+      - run: uv run python -m scripts.check_tests_run_in_ci
 
   test:
     runs-on: ubuntu-latest
@@ -60,6 +65,10 @@ jobs:
         python: ["3.11", "3.13"]
     env:
       COVERAGE_FILE: .coverage.test-${{ matrix.python }}
+      EXPECTED_SKIPS: |
+        Seatbelt is a macOS boundary: test-macos runs these
+        otool comes with Xcode's tools: test-macos runs it
+        cc comes with Xcode's tools: test-macos runs it
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -73,6 +82,13 @@ jobs:
       # of that layer skip.
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # For the test that starts the dev UI's server.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci
       # Default selection is `-m "not slow"` (pyproject). Testbed tests run in their own job.
       - run: uv run pytest --ignore=tests/testbed --cov --cov-report=
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -89,6 +105,11 @@ jobs:
   test-macos:
     runs-on: macos-latest
     timeout-minutes: 30
+    env:
+      EXPECTED_SKIPS: |
+        the Linux launcher: the test job runs it
+        needs Node.js and the page's dependencies (npm --prefix ui ci): the test job runs it
+        hidden material (private/testbed/sched) is not here: never committed (#10)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -120,6 +141,9 @@ jobs:
     timeout-minutes: 20
     env:
       COVERAGE_FILE: .coverage.testbed
+      EXPECTED_SKIPS: |
+        macOS sandbox: test-macos runs these
+        hidden material (private/testbed/sched) is not here: never committed (#10)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -147,6 +171,7 @@ jobs:
     timeout-minutes: 30
     env:
       COVERAGE_FILE: .coverage.infra
+      EXPECTED_SKIPS: none
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -155,8 +180,8 @@ jobs:
       - run: uv sync --locked
       - name: Build the worker image
         run: docker build -t vlah-worker:dev -f deploy/worker/Dockerfile .
-      # Only tests/infra: the testbed's modules need its packages (--all-packages).
-      - run: uv run pytest -m infra tests/infra --cov --cov-report=
+      # The tests that need a Kubernetes cluster run in nightly-kind.yml.
+      - run: uv run pytest -m "infra and not kubernetes" --cov --cov-report=
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-infra
@@ -239,6 +264,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      EXPECTED_SKIPS: |
+        hidden material (private/testbed/sched) is not here: never committed (#10)
+        needs Copilot CLI: starts a real model session
+        needs the Copilot CLI or Claude Code: starts real model sessions
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

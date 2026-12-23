@@ -14,6 +14,9 @@ jobs:
   kind:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # A skip fails the test, because no other job runs these (tests/conftest.py).
+      EXPECTED_SKIPS: none
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -30,7 +33,7 @@ jobs:
         run: uv run vlah stack --kind up
       - name: Pre-flight
         run: uv run vlah stack --kind check
-      - run: uv run pytest -m "infra and kubernetes" tests/infra
+      - run: uv run pytest -m "infra and kubernetes"
       - name: Tear the cluster down
         if: always()
         run: uv run vlah stack --kind down

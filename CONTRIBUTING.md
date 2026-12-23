@@ -43,6 +43,21 @@ The checks only report. Fix the code by hand. The `--fix` options are a last res
 
 Before you write or review code, read [docs/coding_style.md](docs/coding_style.md).
 
+## Tests in CI
+
+Every test has to run in at least one CI job. Two checks see to that, so that a green job never hides a test that did not run:
+
+- **A job states the skips it expects.** Each job that runs pytest lists them in `EXPECTED_SKIPS`, in [ci.yml](.github/workflows/ci.yml) and [nightly-kind.yml](.github/workflows/nightly-kind.yml): the reason of the skip, then why it is fine there. A skip for any other reason fails the test.
+- **A test that no job runs fails the `types` job.** Either no job selects it, or every job that selects it expects to skip it. To run this check yourself:
+
+```bash
+uv run python -m scripts.check_tests_run_in_ci
+```
+
+Give the reason of a skip on a `skipif` marker, not in a call of `pytest.skip()`, because the second check has to see it without running the test. If no job can run a test, for example because it starts a real model session, add it to `RUN_BY_NO_JOB` in `scripts/check_tests_run_in_ci.py` with the reason, and say so in the pull request.
+
+On your own machine a skip stays a skip.
+
 ## Pull requests
 
 For package version updates and operator-only publication, follow

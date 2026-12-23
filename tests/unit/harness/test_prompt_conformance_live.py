@@ -56,7 +56,7 @@ pytestmark = [
     pytest.mark.timeout(1800),
     pytest.mark.skipif(
         shutil.which(COMMANDS.get(HARNESS_KIND, HARNESS_KIND)) is None,
-        reason=f"needs the {HARNESS_KIND} CLI",
+        reason="needs the Copilot CLI or Claude Code",
     ),
     pytest.mark.skipif(
         HARNESS_KIND == CLAUDE_CODE and MODEL is None,

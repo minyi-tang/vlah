@@ -6,15 +6,17 @@ import pytest
 
 from testbed.problem_api import load_problem
 
+PROBLEM: Any = load_problem("sched")
+
 
 @pytest.mark.slow
+@pytest.mark.skipif(
+    PROBLEM.hidden is None, reason="hidden material (private/testbed/sched) is not here"
+)
 @pytest.mark.timeout(7200)
 def test_precheck_sched():
-    problem: Any = load_problem("sched")
-    if problem.hidden is None:
-        pytest.skip("hidden material (private/testbed/sched) is not here")
-    precheck = problem.hidden_module("reference.precheck")
-    report = precheck.run(problem, n_seeds=20, probes=True)
+    precheck = PROBLEM.hidden_module("reference.precheck")
+    report = precheck.run(PROBLEM, n_seeds=20, probes=True)
     precheck.print_report(report)
     assert report["ok"], {
         name: (check["value"], check["target"])
