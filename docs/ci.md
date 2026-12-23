@@ -38,7 +38,7 @@ The current workflows run pre-commit, pyright, pytest on Python 3.11 and 3.13, a
 2. **Some house rules are still prose.** Path ownership is checked only by reviewers. The import rules, the injected clock and random generator, and "no model calls in the bookkeeping components" (D13) are now part of lint.
 3. **One pytest step hides which gate broke.** A smoke failure and a unit failure look the same.
 4. **There is no L1 tier yet.** This is expected: it needs the testbed (#10) and Wave 1.
-5. **Hardening.** `ci.yml` has no `permissions:` block and no timeouts, `actions/checkout` leaves its token on disk, and third-party actions are pinned by tag rather than by commit. All of this matters once L1 jobs run near secrets.
+5. **Hardening.** Closed. Every workflow states its permissions, every job has a timeout, `actions/checkout` leaves no token on disk, and actions are pinned to a commit. actionlint and zizmor check the workflow files in pre-commit, so they stay that way.
 6. **Minutes.** GitHub rounds each job up to a whole minute, so one push costs at least 6 billed minutes today. This plan includes 2,000 minutes a month; October so far used 26.
 
 ## The ladder
@@ -68,7 +68,7 @@ These checks turn the house rules in AGENTS.md into R0. They follow P11: enforce
 | Rule | Check |
 |---|---|
 | Stay in your paths | Map each changed file to its owner with a machine-readable owners file, which CI checks against the table in AGENTS.md so the two can't drift. The file includes the shared paths (`docs/DECISIONS.md`) and the L0 file owners from #9. Fail if a pull request touches the paths of more than one owner, or touches maintainer paths, unless its description lists each extra path under an explicit override |
-| Contracts are frozen | A pull request that touches an `api.py`, `vlah/core/types/`, `vlah/ports/` or `vlah/arms/config.py` must have the `contract` label and touch nothing else |
+| Contracts are frozen | A pull request that touches an `api.py`, `vlah/core/types/`, `vlah/ports/` or `vlah/arms/config.py` must have the `contract` label and touch nothing else. **Enforced** by `scripts/check_pull_request.py`, which allows up to 20 other lines, plus tests, docs, `vlah/adapters/memory/` and `vlah/testing/` |
 | Components talk only through `api.py` | Outside `vlah/core/<x>/`, an import from `vlah.core.<x>` may name only `vlah.core.<x>.api` |
 | The testbed boundary | `testbed` never imports `vlah`; `vlah` imports only `testbed.integrator`; `vlah.core` never imports `vlah.adapters` |
 | Plain code keeps the books (D13) | The Indexer, Router, merge queue, Eval client, Budget meter and Integrator import neither the Model port nor any model SDK |

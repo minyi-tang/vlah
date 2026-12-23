@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 CONSTRAINT_GATE = "constraint"
 VOID_GATE = "void"
+# Where a judge may say, in ScoreResult.extra, how its run ended and what it has
+# for the workers; both go into result.json as the judge wrote them (#212).
+OUTCOME_EXTRA = "outcome"
+REPORT_EXTRA = "report"
 MAX_JUDGE_RETRIES = 5
 RETRY_BASE_SECONDS = 30.0
 
@@ -255,6 +259,7 @@ class LadderRunner:
             )
             job.status = new_status
             predicted = job.predictions.get(level.declaration.id)
+            outcome = score.extra.get(OUTCOME_EXTRA)
             job.level_results.append(
                 LevelResult(
                     level=level.declaration.id,
@@ -273,6 +278,8 @@ class LadderRunner:
                     submitted_at_seconds=job.submitted_at_seconds,
                     is_cached=score.is_cached,
                     dataset=job.dataset,
+                    outcome=outcome if isinstance(outcome, str) else None,
+                    report=score.extra.get(REPORT_EXTRA),
                 )
             )
             job.held_score = None
@@ -302,12 +309,30 @@ class LadderRunner:
             return events
 
     def judge_failure(self, job: EvalJob, reason: str) -> list[Event]:
-        """The judge could not run the candidate; the worker may submit it again."""
+        """The judge could not run the candidate; the worker may submit it again,
+        and the run that measured nothing is given back to the quota."""
         logger.warning(f"judge failure on {job.request_id}: {reason}")
         job.releases_hash = True
+        if job.job_id is not None and job.submitted_at_seconds is not None:
+            # The submission in flight was charged and never measured. Levels
+            # measured before it stay charged.
+            self.quota.refund(
+                job.kind,
+                job.caller,
+                job.levels[job.level_index].declaration.id,
+                job.submitted_at_seconds,
+                job.dataset,
+            )
+        else:
+            pass
         return [
             self.finish(
-                job, None, None, job.levels[job.level_index].declaration.id, None
+                job,
+                None,
+                None,
+                job.levels[job.level_index].declaration.id,
+                None,
+                writes_result=False,
             )
         ]
 
@@ -318,17 +343,27 @@ class LadderRunner:
         score: float | None,
         level_id: str,
         constraint_ok: bool | None,
+        writes_result: bool = True,
     ) -> Event:
+        """End the job with its ready event.
+
+        result.json is written once per hash and never replaced, so a job the
+        judge could not run leaves none: the worker may submit the candidate
+        again, and that run's result must be the one that is kept.
+        """
         job.is_finished = True
-        self.records.write_result(
-            ResultFile(
-                candidate=job.candidate_hash,
-                claim_id=job.claim_id,
-                submitter=job.caller,
-                baseline=job.baseline,
-                levels=tuple(job.level_results),
+        if writes_result:
+            self.records.write_result(
+                ResultFile(
+                    candidate=job.candidate_hash,
+                    claim_id=job.claim_id,
+                    submitter=job.caller,
+                    baseline=job.baseline,
+                    levels=tuple(job.level_results),
+                )
             )
-        )
+        else:
+            pass
         if job.kind == "remeasure":
             assert job.parent_candidate is not None
             return self.records.write_event(

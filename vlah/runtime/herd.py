@@ -137,6 +137,11 @@ def reclaim_earlier_work(
         )
 
 
+def has_result_file(blackboard: Blackboard, candidate_hash: str) -> bool:
+    path = f"candidates/{candidate_hash}/result.json"
+    return path in blackboard.list_paths(path, None)
+
+
 def judge_runs_in(blackboard: Blackboard, candidate_hash: str) -> list[str]:
     """The levels of candidates/<hash>/result.json the judge ran itself, by source
     id: a level answered from the judge's cache is not a run (DECISIONS: judge cache
@@ -202,7 +207,10 @@ class RunFanout:
         if (
             isinstance(finished, (ResultReady, RemeasureReady))
             and finished.candidate not in self.counted_hashes
+            and has_result_file(self.components.blackboard, finished.candidate)
         ):
+            # A job the judge could not run leaves no result.json. Its hash stays
+            # uncounted, so the run that does measure it is counted.
             self.counted_hashes.add(finished.candidate)
             for source in judge_runs_in(self.components.blackboard, finished.candidate):
                 self.judge_runs_by_source[source] = (

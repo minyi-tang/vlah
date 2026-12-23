@@ -1,6 +1,7 @@
 """The eval client under judge trouble, restarts and concurrency (#42: B3, B4, B5, S2, S6, S7, S8)."""
 
 import dataclasses
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -8,6 +9,7 @@ from pathlib import Path
 from random import Random
 
 import pytest
+from pydantic import JsonValue
 
 from tests.fixtures.eval_harness import (
     WORKER,
@@ -41,6 +43,7 @@ class ScriptedJudge:
     inner: FakeSlowSource
     failing_names: dict[str, Exception] = field(default_factory=dict[str, Exception])
     transient_failures: int = 0
+    unmeasured_polls: int = 0
     submitted: list[CandidateRef] = field(default_factory=list[CandidateRef])
 
     @property
@@ -63,7 +66,11 @@ class ScriptedJudge:
             return self.inner.submit(candidate, actor, baseline, dataset)
 
     def poll(self, job_id: str) -> ScoreResult | None:
-        return self.inner.poll(job_id)
+        if self.unmeasured_polls > 0:
+            self.unmeasured_polls -= 1
+            raise ValueError("the judge could not run")
+        else:
+            return self.inner.poll(job_id)
 
 
 def scripted(harness: EvalHarness) -> ScriptedJudge:
@@ -95,6 +102,53 @@ def test_a_judge_failure_on_one_job_does_not_stall_the_others(tmp_path: Path) ->
     judge.failing_names.clear()
     again = harness.service.request(bad, WORKER)
     assert again.status == "queued", "a judge failure releases the hash"
+
+
+def test_a_run_the_judge_could_not_measure_is_given_back_to_the_quota(
+    tmp_path: Path,
+) -> None:
+    """The run was charged at submission. Left charged, a one-run daily quota
+    would keep the worker's second try waiting until the next day (#214)."""
+    harness = make_eval_harness(tmp_path)
+    judge = scripted(harness)
+    judge.unmeasured_polls = 1
+    request = harness.request(harness.candidate(2.0, name="outage"))
+    harness.service.request(request, WORKER)
+    (failed,) = results(harness.run(seconds=3600))
+    quota = harness.service.runner.quota
+    level_id = judge.declaration.id
+    assert failed.score is None and len(judge.submitted) == 1
+    assert quota.runs_by_level.get(level_id, []) == [], "nothing was measured"
+
+    # A judge that could not run has nothing in its cache to answer from.
+    judge.inner.first_job_id_by_key.clear()
+    assert harness.service.request(request, WORKER).status == "queued"
+    (measured,) = results(harness.run(seconds=3600))
+    assert measured.score == 2.0
+    assert len(quota.runs_by_level[level_id]) == 1, "the run that measured it"
+
+
+def test_a_run_after_a_judge_failure_is_the_one_whose_result_is_kept(
+    tmp_path: Path,
+) -> None:
+    """result.json is written once per hash. A job the judge could not run must
+    leave none, or the run after it could never show its score (#214)."""
+    harness = make_eval_harness(tmp_path)
+    judge = scripted(harness)
+    judge.failing_names["bad"] = ValueError("the judge could not score it")
+    bad = harness.request(harness.candidate(2.0, name="bad"))
+    harness.service.request(bad, WORKER)
+    (failed,) = results(harness.run(seconds=3600))
+    path = f"candidates/{failed.candidate}/result.json"
+    assert failed.score is None
+    assert not harness.blackboard.list_paths(path, None), "nothing was measured"
+
+    judge.failing_names.clear()
+    assert harness.service.request(bad, WORKER).status == "queued"
+    (measured,) = results(harness.run(seconds=3600))
+    assert measured.score == 2.0
+    (level,) = json.loads(harness.blackboard.read(path, None))["levels"]
+    assert level["score"] == 2.0 and level["status"] == "verified:slow"
 
 
 def test_transient_judge_errors_back_off_and_then_succeed(tmp_path: Path) -> None:
@@ -148,6 +202,58 @@ def test_a_void_run_refutes_without_a_score(tmp_path: Path) -> None:
         or "- gate:void" in harness.blackboard.read(path, None).decode()
         for path in dead_ends
     )
+
+
+def test_the_judges_outcome_and_report_reach_the_workers_result_file(
+    tmp_path: Path,
+) -> None:
+    """What a judge writes for the workers is in result.json as it wrote it, for a
+    scored run and for one the candidate failed (#212)."""
+    rows: list[JsonValue] = [
+        {"case": f"t-{number}", "cache_tokens": number} for number in range(300)
+    ]
+    report: dict[str, JsonValue] = {"rows": rows}
+    answers = {
+        "scored": ScoreResult(
+            value=2.0,
+            n=5,
+            per_seed=(2.0,) * 5,
+            constraint_ok=True,
+            extra={"outcome": "measured", "report": report, "hidden": "kept"},
+        ),
+        "broken": ScoreResult(
+            value=None,
+            n=1,
+            extra={
+                "outcome": "build_failed",
+                "error": "build_failed: src/a.c:3: expected ';'",
+                "report": "src/a.c:3: expected ';'",
+            },
+        ),
+    }
+    for name, answer in answers.items():
+        harness = make_eval_harness(tmp_path / name)
+        harness.service.request(harness.request(harness.candidate(2.0)), WORKER)
+        harness.service.tick()
+        source = harness.sources[0]
+        (fake_job,) = source.jobs.values()
+        source.jobs[fake_job.job_id] = dataclasses.replace(fake_job, result=answer)
+        (result,) = results(harness.run(seconds=3600))
+        stored = json.loads(
+            harness.blackboard.read(f"candidates/{result.candidate}/result.json", None)
+        )
+        (level,) = stored["levels"]
+        assert level["outcome"] == answer.extra["outcome"]
+        assert level["report"] == answer.extra["report"]
+        assert "hidden" not in json.dumps(stored), "only the report is for workers"
+        if name == "broken":
+            (dead_end,) = harness.blackboard.list_paths("claims/eval_service/", None)[
+                -1:
+            ]
+            text = harness.blackboard.read(dead_end, None).decode()
+            assert "build_failed: src/a.c:3: expected ';'" in text
+        else:
+            pass
 
 
 @dataclass(kw_only=True)
