@@ -108,7 +108,9 @@ def git_upload_pack(
 class GitHttpService:
     """Serves registered views; one instance per run, started with ServedGitHttp."""
 
-    def __init__(self, *, host: str, port: int, advertised_host: str | None = None):
+    def __init__(
+        self, *, host: str, port: int, advertised_host: str | None = None
+    ) -> None:
         self.host = host
         self.port = port
         self.advertised_host = advertised_host or host

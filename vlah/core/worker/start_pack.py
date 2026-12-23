@@ -74,7 +74,7 @@ def task_section(task: Task) -> Section:
 
 
 def clock_time_text(epoch_seconds: float) -> str:
-    """A time a session can compare with `date -u`."""
+    """A time a session can compare with what date -u prints."""
     return datetime.fromtimestamp(epoch_seconds, tz=UTC).strftime(
         "%Y-%m-%d %H:%M:%S UTC"
     )

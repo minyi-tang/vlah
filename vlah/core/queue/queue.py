@@ -161,7 +161,7 @@ class KeyValueTaskQueue:
             or task.for_agent == agent
             or task.for_agent not in lease_holders
         ]
-        for task, score in sorted(eligible, key=claim_order):
+        for task, _ in sorted(eligible, key=claim_order):
             if self.store.sorted_remove(self.queue_key, task.id):
                 return task
             else:

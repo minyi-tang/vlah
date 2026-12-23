@@ -3,6 +3,7 @@ server, a second driver is refused, and a run crashed and resumed on the stack
 assigns no sequence number twice and loses no result's follow-up (#164)."""
 
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -96,7 +97,7 @@ class ClockTimer:
 
 def test_the_redis_store_meets_the_port_on_a_real_server(redis_up: redis.Redis) -> None:
     clock = FakeClock(current_seconds=1000.0)
-    namespace = f"conformance-{os.getpid()}-{time.time_ns()}"
+    namespace = f"conformance-{os.getpid()}-{secrets.token_hex(4)}"
     store = RedisKeyValueStore(client=redis_up, clock=clock, namespace=namespace)
     check_key_value_store(store, ClockTimer(clock))
     counter = "contended/count"
@@ -125,7 +126,7 @@ def test_the_redis_store_meets_the_port_on_a_real_server(redis_up: redis.Redis) 
 
 def test_a_second_driver_on_the_stack_is_refused(redis_up: redis.Redis) -> None:
     clock = FakeClock(current_seconds=1000.0)
-    namespace = f"driver-{os.getpid()}-{time.time_ns()}"
+    namespace = f"driver-{os.getpid()}-{secrets.token_hex(4)}"
     store = RedisKeyValueStore(client=redis_up, clock=clock, namespace=namespace)
     first = DriverLock(store=store, run_id="r-x", clock=clock, ttl_seconds=60.0)
     first.acquire()

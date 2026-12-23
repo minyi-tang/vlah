@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from testbed.cli.client import ServiceError, SlowClient, zip_candidate
 from testbed.cli.main import main as tb_main
@@ -41,7 +42,9 @@ def service(tmp_path):
     in_process.close()
 
 
-def fast_run_events(service: InProcessService, run_id: str = "r1") -> list[dict]:
+def fast_run_events(
+    service: InProcessService, run_id: str = "r1"
+) -> list[dict[str, JsonValue]]:
     events_path = service.core.data / "runs" / run_id / "events.jsonl"
     return [event for event in read_events(events_path) if event["type"] == "fast_run"]
 
@@ -115,7 +118,7 @@ def test_two_fast_requests_evaluate_at_the_same_time(service, tmp_path, monkeypa
         return real_evaluate(candidate_dir, tier, seed, timeout)
 
     monkeypatch.setattr(problem, "evaluate", evaluate_after_meeting)
-    responses: dict[str, dict] = {}
+    responses: dict[str, dict[str, JsonValue]] = {}
     errors: list[BaseException] = []
 
     def request(actor: str, ingredient: str):
@@ -140,7 +143,10 @@ def test_two_fast_requests_evaluate_at_the_same_time(service, tmp_path, monkeypa
         "w1": -900.0,
         "w2": -900.0,
     }
-    assert sorted(event["actor"] for event in fast_run_events(service)) == ["w1", "w2"]
+    assert sorted(str(event["actor"]) for event in fast_run_events(service)) == [
+        "w1",
+        "w2",
+    ]
 
 
 needs_hidden = pytest.mark.skipif(
