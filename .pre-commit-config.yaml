@@ -88,3 +88,13 @@ repos:
         entry: python3 -m scripts.check_design_docs
         language: system
         files: ^docs/designs/.*\.md$
+      # Check only. A setting, contract field or contract method needs a use outside
+      # tests and test doubles. It reads the whole tree each time, so an exception that
+      # nothing needs any more is reported too.
+      - id: unused-contracts
+        name: settings and contract members are used in production
+        entry: python3 scripts/check_unused_contracts.py
+        language: system
+        types: [python]
+        files: ^vlah/|^scripts/check_unused_contracts\.py$
+        pass_filenames: false

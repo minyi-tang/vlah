@@ -29,6 +29,7 @@ Before every commit, run `pre-commit run --all-files` and fix every failure. [CO
 
 - Never skip or weaken a check to get it to pass: no `--no-verify`, no `SKIP=`, and no edits to `.pre-commit-config.yaml` or `scripts/check_*.py` unless that is the task.
 - Fix violations of the custom checks by hand. Don't run `scripts/check_leading_underscore.py --fix` (it misses callers in other files), and use `else: pass` only when the other branch really does nothing.
+- When `scripts/check_unused_contracts.py` reports a setting or contract member, connect it. If a later pull request will do that, or the script can't see the use, you may add it to `KNOWN_EXCEPTIONS` in that script instead. Give the reason, and the issue if there is one.
 
 ## Commands
 
@@ -166,7 +167,7 @@ Each rule comes from a kind of bug that has reached `main`, most frequent first.
 5. **One slow or failing item.** Nothing on the supervisor's loop or under a lock may wait for git, HTTP or a judge. One failing job must not stop the others. Every retry needs a pause and a limit.
 6. **A missing measurement is not a result.** A judge run can fail, return nothing, come from the cache or show no spread. None of these may become a score, a refutation or a reason to merge or revert.
 7. **Both sides of a rule.** Many rules exist twice: in the testbed's API and its client in `vlah/`, in the path rules and the code that writes the file, in the worker prompt and the tool that checks the answer, in a real adapter and the in-memory one. When a change touches one side, read the other.
-8. **Connected to something.** Each new field, parameter, setting or method needs a caller in production code, usually in `vlah/runtime/local_assembly.py` and `vlah/runtime/stack_assembly.py`. A setting that nothing reads is a bug.
+8. **Connected to something.** Each new field, parameter, setting or method needs a caller in production code, usually in `vlah/runtime/local_assembly.py` and `vlah/runtime/stack_assembly.py`. A setting that nothing reads is a bug. Lint reports a setting or contract member whose name no code reads. Look for what it can't see, such as a parameter no caller passes or a value that is read and then ignored, and question every new entry in its list of exceptions.
 9. **The herd's own work.** Work by `worker-00`, tasks in the external pool and remeasure claims belong to the herd, not to a worker of the arm. Check what the change does to them in the arms B1, S1 and S2.
 10. **Other machines.** A path, a command or a library that exists on the author's machine may be missing on Linux, on macOS with Homebrew's Python, or in an installed wheel.
 

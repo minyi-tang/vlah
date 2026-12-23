@@ -22,6 +22,8 @@ Besides the standard formatters (black, isort, ruff, autoflake), three checks ar
 
 The checks only report. Fix the code by hand. The `--fix` options are a last resort: the underscore fix misses callers in other files, and `else: pass` is not a substitute for a real `else` branch.
 
+One more check reads all of `vlah/` at once: `scripts/check_unused_contracts.py` reports a setting, contract field or contract method that no code uses, apart from tests and test doubles. It compares names, not types. What it reports may stay in two cases: a later change will use it, as after a contract-only pull request, or the use is one the script can't see, such as a JSON dump. List it in `KNOWN_EXCEPTIONS` in the script, with the reason. Once production code reads the name, the check fails until the entry is removed.
+
 ## Coding style
 
 Before you write or review code, read [docs/coding_style.md](docs/coding_style.md).
