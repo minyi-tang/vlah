@@ -109,20 +109,30 @@ def find_members(path: str, tree: ast.Module) -> Iterator[Member]:
         if isinstance(node, ast.ClassDef) and (
             is_contract or node.name.endswith(SETTINGS_CLASS_SUFFIXES)
         ):
+            # An error has no annotations: its constructor sets its fields on self.
+            line_numbers = {
+                inner.attr: inner.lineno
+                for inner in ast.walk(node)
+                if isinstance(inner, ast.Attribute)
+                and isinstance(inner.ctx, ast.Store)
+                and isinstance(inner.value, ast.Name)
+                and inner.value.id == "self"
+            }
             for statement in node.body:
                 if isinstance(statement, ast.AnnAssign) and isinstance(
                     statement.target, ast.Name
                 ):
-                    name = statement.target.id
+                    line_numbers[statement.target.id] = statement.lineno
                 elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
-                    name = statement.name
+                    line_numbers[statement.name] = statement.lineno
                 else:
-                    continue
+                    pass
+            for name, line_number in line_numbers.items():
                 # Python itself calls a method such as __call__.
                 if not name.startswith("__"):
                     yield Member(
                         path=path,
-                        line_number=statement.lineno,
+                        line_number=line_number,
                         class_name=node.name,
                         name=name,
                     )

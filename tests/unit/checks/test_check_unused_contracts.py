@@ -33,6 +33,22 @@ def write_module(repository: Path, path: str, source: str) -> None:
             "class EvalService:\n    async def tick(self) -> None: ...",
             "EvalService.tick",
         ),
+        # What a constructor sets on another object is no field of its own class.
+        (
+            "vlah/ports/errors.py",
+            "class BusyError(Exception):\n"
+            "    def __init__(self, job): job.is_late = True; self.retry_at = 1",
+            "BusyError.retry_at",
+        ),
+        # A field that is annotated and set is still one field.
+        (
+            "vlah/ports/errors.py",
+            "class BusyError(Exception):\n"
+            "    retry_at: float\n"
+            "    def __init__(self):\n"
+            "        self.retry_at = 1",
+            "BusyError.retry_at",
+        ),
     ],
 )
 def test_an_unused_setting_or_contract_member_is_reported(
