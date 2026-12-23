@@ -49,7 +49,8 @@ def test_in_one_job(): ...
 @pytest.mark.parametrize("node_count", [1, 2])
 def test_at_night(node_count): ...
 
-@pytest.mark.skipif(True, reason="needs a key")
+# It runs on this machine, but every job expects to skip it.
+@pytest.mark.skipif(False, reason="needs a key")
 def test_skipped_by_every_job(): ...
 
 @pytest.mark.slow
@@ -83,6 +84,14 @@ jobs:
     steps:
       - run: uv run pytest -m cluster
 """
+SKIP_WITHOUT_A_CLUSTER = """
+import pytest
+
+def pytest_collection_modifyitems(config, items):
+    if config.option.markexpr == "cluster":
+        for item in items:
+            item.add_marker(pytest.mark.skip(reason="no cluster"))
+"""
 SKIPPED_BY_EVERY_JOB = "tests/test_tools.py::test_skipped_by_every_job"
 SELECTED_BY_NO_JOB = "tests/test_tools.py::test_selected_by_no_job"
 
@@ -95,6 +104,7 @@ def repository(tmp_path: Path) -> Path:
     nightly_workflow.write_text(NIGHTLY_WORKFLOW)
     (tmp_path / "pytest.ini").write_text(PYTEST_SETTINGS)
     (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "conftest.py").write_text(CONFTEST.read_text("utf-8"))
     (tmp_path / "tests" / "test_tools.py").write_text(TESTS)
     return tmp_path
 
@@ -133,10 +143,67 @@ def test_a_job_that_does_not_state_its_skips_fails_the_check(
     assert problem.startswith("job kind: EXPECTED_SKIPS has to be none")
 
 
-def test_a_file_that_cannot_be_collected_stops_the_check(repository: Path) -> None:
+def test_a_test_that_the_pytest_settings_leave_out_fails_the_check(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "tests" / "test_left_out.py").write_text("def test_left_out(): ...")
+    settings = PYTEST_SETTINGS.replace("= tests", "= tests/test_tools.py")
+    settings = settings.replace(
+        "addopts =", "addopts = --ignore=tests/test_left_out.py"
+    )
+    (repository / "pytest.ini").write_text(settings)
+    assert main(repository, {"tests/test_tools.py": "not what this is about"}) == 1
+    problem, _ = capsys.readouterr().err.splitlines()
+    assert problem == "tests/test_left_out.py::test_left_out: no job selects it"
+
+
+def test_a_skip_that_depends_on_the_selection_counts(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repository / "conftest.py").write_text(SKIP_WITHOUT_A_CLUSTER)
+    nightly_workflow = repository / WORKFLOWS[1]
+    nightly_workflow.write_text(
+        NIGHTLY_WORKFLOW.replace("none", '"no cluster: there is none"')
+    )
+    assert main(repository, {}) == 1
+    assert (
+        "tests/test_tools.py::test_at_night[1]: every job that selects it expects to "
+        "skip it: kind\n"
+    ) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "file_text",
+    [
+        "import no_such_module",
+        'import pytest\npytest.skip("no_such_module", allow_module_level=True)',
+    ],
+)
+def test_a_file_that_hides_its_tests_stops_the_check(
+    repository: Path, file_text: str
+) -> None:
     """Without its tests the check would find nothing wrong."""
-    (repository / "tests" / "test_broken.py").write_text("import no_such_module")
+    (repository / "tests" / "test_hidden.py").write_text(file_text)
     with pytest.raises(RuntimeError, match="no_such_module"):
+        main(repository, {})
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo pytest -m cluster",
+        "uv run pytest -m cluster --collect-only",
+        "time uv run pytest -m cluster",
+    ],
+)
+def test_a_command_that_may_not_run_tests_stops_the_check(
+    repository: Path, command: str
+) -> None:
+    nightly_workflow = repository / WORKFLOWS[1]
+    nightly_workflow.write_text(
+        NIGHTLY_WORKFLOW.replace("uv run pytest -m cluster", command)
+    )
+    with pytest.raises(ValueError, match=f"job kind: .*{command}"):
         main(repository, {})
 
 

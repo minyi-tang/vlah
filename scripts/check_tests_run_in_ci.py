@@ -26,6 +26,8 @@ import yaml
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 # release.yml runs tests too, but only for a release tag, so it does not count.
 WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/nightly-kind.yml")
+# All of tests/, without the filters that the pytest settings apply by default.
+SELECT_EVERY_TEST = ["tests", "-o", "addopts=--import-mode=importlib"]
 EXPECTED_SKIPS_VARIABLE = "EXPECTED_SKIPS"
 NO_SKIP_EXPECTED = "none"
 
@@ -92,6 +94,12 @@ def read_expected_skips(statement: str) -> dict[str, str]:
         )
 
 
+def runs_tests(words: list[str]) -> bool:
+    """Whether the command is "uv run pytest ..." or "<python> -m pytest ..."."""
+    is_pytest = words[:3] == ["uv", "run", "pytest"] or words[1:3] == ["-m", "pytest"]
+    return is_pytest and "--collect-only" not in words
+
+
 def read_pytest_commands(workflow: str) -> list[PytestCommand]:
     """Find the pytest commands in the text of a workflow file."""
     commands: list[PytestCommand] = []
@@ -100,13 +108,19 @@ def read_pytest_commands(workflow: str) -> list[PytestCommand]:
             environment = {**job.get("env", {}), **step.get("env", {})}
             for line in step.get("run", "").replace("\\\n", " ").splitlines():
                 words = shlex.split(line, comments=True) if "pytest" in line else []
-                if "pytest" in words:
+                if runs_tests(words):
                     commands.append(
                         PytestCommand(
                             job=job_name,
-                            arguments=words[words.index("pytest") + 1 :],
+                            arguments=words[3:],
                             statement=environment.get(EXPECTED_SKIPS_VARIABLE, ""),
                         )
+                    )
+                elif "pytest" in words:
+                    raise ValueError(
+                        f"job {job_name}: this may not run any tests: {line.strip()}. "
+                        "Start it with uv run pytest or python -m pytest, and leave "
+                        "out --collect-only."
                     )
                 else:
                     pass
@@ -118,6 +132,8 @@ def select_tests(
 ) -> dict[str, frozenset[str]]:
     """The tests that pytest selects with these arguments, each with its skip reasons."""
     os.chdir(repository_root)
+    # A skipped file hides its tests, so tests/conftest.py has to fail it here too.
+    os.environ[EXPECTED_SKIPS_VARIABLE] = NO_SKIP_EXPECTED
     recorder = SelectionRecorder()
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
@@ -160,15 +176,18 @@ def find_problems(repository_root: Path, run_by_no_job: dict[str, str]) -> list[
         every_test, *selections = process.map(
             select_tests,
             repeat(repository_root),
-            [["-m", ""], *(command.arguments for command in commands)],
+            [SELECT_EVERY_TEST, *(command.arguments for command in commands)],
         )
     unused_entries = set(run_by_no_job)
-    for test, skip_reasons in every_test.items():
+    for test in every_test:
         selecting = [
             index for index, selection in enumerate(selections) if test in selection
         ]
         entries = {entry for entry in run_by_no_job if is_listed(test, entry)}
-        if any(skip_reasons.isdisjoint(expected_skips[index]) for index in selecting):
+        if any(
+            selections[index][test].isdisjoint(expected_skips[index])
+            for index in selecting
+        ):
             pass
         elif entries:
             unused_entries -= entries
