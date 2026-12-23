@@ -35,6 +35,22 @@ repos:
     rev: 24.10.0
     hooks:
       - id: black-jupyter
+  # Mistakes GitHub reports only once the workflow runs: a wrong key, an expression
+  # that is always true, an output that does not exist.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        # shellcheck is on GitHub's Linux machines but not on every laptop. Bringing
+        # our own gives the same answer everywhere.
+        additional_dependencies:
+          - github.com/wasilibs/go-shellcheck/cmd/shellcheck@v0.11.0
+  # Security of the workflows: actions pinned to a commit, no token left on disk, no
+  # untrusted text in a script, no more permissions than a job needs.
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
   - repo: local
     hooks:
       # Matches every new/existing file under vlah/ and tests/. Check only.

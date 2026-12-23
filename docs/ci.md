@@ -38,7 +38,7 @@ The current workflows run pre-commit, pyright, pytest on Python 3.11 and 3.13, a
 2. **The house rules are prose.** Path ownership, contract-only pull requests, imports only through `api.py`, the injected clock and random generator, and "no model calls in the bookkeeping components" (D13) are checked only by reviewers.
 3. **One pytest step hides which gate broke.** A smoke failure and a unit failure look the same.
 4. **There is no L1 tier yet.** This is expected: it needs the testbed (#10) and Wave 1.
-5. **Hardening.** `ci.yml` has no `permissions:` block and no timeouts, `actions/checkout` leaves its token on disk, and third-party actions are pinned by tag rather than by commit. All of this matters once L1 jobs run near secrets.
+5. **Hardening.** Closed. Every workflow states its permissions, every job has a timeout, `actions/checkout` leaves no token on disk, and actions are pinned to a commit. actionlint and zizmor check the workflow files in pre-commit, so they stay that way.
 6. **Minutes.** GitHub rounds each job up to a whole minute, so one push costs at least 6 billed minutes today. This plan includes 2,000 minutes a month; October so far used 26.
 
 ## The ladder
