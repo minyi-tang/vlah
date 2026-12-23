@@ -1,6 +1,6 @@
 # Review every change before it merges
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Issue:** none
 
 ## Problem

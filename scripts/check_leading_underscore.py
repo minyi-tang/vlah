@@ -44,6 +44,8 @@ NOQA_CODE = "leading-underscore"
 # "_", for example ("vlah/stores/fifo.py", "_put") for queue.Queue.
 ALLOWED_DEFS: frozenset[tuple[str, str]] = frozenset()
 
+NamedDefinition = ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+
 
 @dataclass(frozen=True)
 class Violation:
@@ -123,15 +125,16 @@ class LeadingUnderscoreVisitor(ast.NodeVisitor):
         self.source_lines = source_lines
         self.function_depth = 0
         self.noqa_defs: set[str] = set()
-        self.parents_linked = False
+        self.parents: dict[ast.AST, ast.AST] = {}
         self.violations: list[Violation] = []
 
     def visit(self, node: ast.AST) -> None:
-        if not self.parents_linked:
-            for parent in ast.walk(node):
-                for child in ast.iter_child_nodes(parent):
-                    child.parent = parent  # type: ignore[attr-defined]
-            self.parents_linked = True
+        if not self.parents:
+            self.parents = {
+                child: parent
+                for parent in ast.walk(node)
+                for child in ast.iter_child_nodes(parent)
+            }
         super().visit(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
@@ -179,9 +182,9 @@ class LeadingUnderscoreVisitor(ast.NodeVisitor):
             node.args[1],
         )
 
-    def _record(self, node: ast.AST, kind: str) -> None:
+    def _record(self, node: NamedDefinition, kind: str) -> None:
         self._record_name(
-            node.name,  # type: ignore[attr-defined]
+            node.name,
             node.lineno,
             node.col_offset,
             kind,
@@ -193,7 +196,7 @@ class LeadingUnderscoreVisitor(ast.NodeVisitor):
         while current is not None and not isinstance(
             current, (ast.stmt, ast.excepthandler)
         ):
-            current = getattr(current, "parent", None)
+            current = self.parents.get(current)
         if current is None:
             return False
         start = current.lineno
@@ -284,7 +287,7 @@ def public_name(name: str) -> str:
     return name[1:]
 
 
-def definition_name_column(node: ast.AST, line: str) -> int:
+def definition_name_column(node: NamedDefinition, line: str) -> int:
     keyword = "class" if isinstance(node, ast.ClassDef) else "def"
     start = line.find(keyword, node.col_offset)
     if start < 0:
@@ -420,10 +423,10 @@ class RenamePlanner(ast.NodeVisitor):
         self.generic_visit(node)
         self.function_depth -= 1
 
-    def consider(self, node: ast.AST) -> None:
+    def consider(self, node: NamedDefinition) -> None:
         if self.function_depth > 0:
             return
-        name = node.name  # type: ignore[attr-defined]
+        name = node.name
         if (node.lineno, name) not in self.wanted:
             return
         new = public_name(name)
@@ -490,8 +493,8 @@ class FixVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self.function_depth -= 1
 
-    def maybe_rename_def(self, node: ast.AST) -> None:
-        name = node.name  # type: ignore[attr-defined]
+    def maybe_rename_def(self, node: NamedDefinition) -> None:
+        name = node.name
         new = self.rename_for_current_scope(name)
         if new is None:
             return

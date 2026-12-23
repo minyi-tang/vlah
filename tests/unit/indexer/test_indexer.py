@@ -276,7 +276,7 @@ def test_only_the_planner_moves_an_approach_round_its_cycle() -> None:
         (PLANNER, "active", "active"),
     ]
     seen: list[str] = []
-    for actor, to_status, expected in moves:
+    for actor, to_status, _ in moves:
         current = harness.indexer.approach_state("a-02").status
         harness.event(
             actor, "approach_status", target="a-02", **{"from": current}, to=to_status

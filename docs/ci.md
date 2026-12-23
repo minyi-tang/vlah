@@ -35,7 +35,7 @@ VLAH targets work where many agents change one codebase and the trusted judge is
 The current workflows run pre-commit, pyright, pytest on Python 3.11 and 3.13, a placeholder for the testbed self-checks, and the hidden-material guard. That covers the cheap rungs. The gaps:
 
 1. **A red check does not block a merge.** The repository is private and owned by a user account on GitHub Free. Branch protection and rulesets are not available on that plan; the API answers 403, "Upgrade to GitHub Pro or make this repository public". A merge queue needs a repository owned by an organization. CONTRIBUTING.md says a failing pull request is not merged, but nothing enforces it.
-2. **The house rules are prose.** Path ownership, contract-only pull requests, imports only through `api.py`, the injected clock and random generator, and "no model calls in the bookkeeping components" (D13) are checked only by reviewers.
+2. **Some house rules are still prose.** Path ownership is checked only by reviewers. The import rules, the injected clock and random generator, and "no model calls in the bookkeeping components" (D13) are now part of lint.
 3. **One pytest step hides which gate broke.** A smoke failure and a unit failure look the same.
 4. **There is no L1 tier yet.** This is expected: it needs the testbed (#10) and Wave 1.
 5. **Hardening.** Closed. Every workflow states its permissions, every job has a timeout, `actions/checkout` leaves no token on disk, and actions are pinned to a commit. actionlint and zizmor check the workflow files in pre-commit, so they stay that way.
@@ -77,7 +77,7 @@ These checks turn the house rules in AGENTS.md into R0. They follow P11: enforce
 | The testbed stays a fair test (D10; docs/spec/README.md) | `vlah/prompts/` and `vlah/roles/` do not name the testbed's planted ingredients, trap or bugs. The agents writing the prompts have read `herd-testbed.md`, and a prompt that hints at the answers makes an L1 pass meaningless |
 | Connected to something (Code Review Rules) | Code in `vlah/`, other than test doubles, reads the name of every setting, contract field and contract method. **Enforced** by `scripts/check_unused_contracts.py`, which lists the exceptions with their reasons |
 
-The import rules can be `import-linter` contracts or a small script in the style of `scripts/check_*.py`.
+**Already enforced.** `scripts/check_boundaries.py` checks the import rules: `api.py`, the testbed boundary and D13. Its few exceptions are listed in the script with their reasons, and an exception that nothing needs any more fails the check. ruff checks the clock and the random generator, with the banned calls listed in `pyproject.toml`. pytest runs with strict `xfail`.
 
 Every agent currently pushes with the maintainer's credentials, so a label, an override or a "Closes #N" line is a declaration, not proof of who wrote the change. These checks catch accidents, not attacks. Anything that must hold against hostile code relies on the isolation described in the next section.
 

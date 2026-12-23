@@ -32,6 +32,7 @@ from vlah.adapters.executor.local.workspace import (
     worker_environment,
 )
 from vlah.adapters.memory.store import MemoryObjectStore
+from vlah.adapters.store.git.store import GitVersionedStore
 from vlah.adapters.store.git_http.server import (
     GitHttpService,
     ServedGitHttp,
@@ -462,12 +463,11 @@ def test_the_blackboard_is_cloned_over_http_with_the_sessions_token(
     with running_executor(tmp_path, FakeClock()) as harness:
         assert isinstance(harness.blackboard, StoreBlackboard)
         store = harness.blackboard.store
+        assert isinstance(store, GitVersionedStore)
         service = GitHttpService(host="127.0.0.1", port=free_port())
         served = ServedGitHttp.start(service)
         try:
-            access = service.register_view(
-                "run-1", WORKER, getattr(store, "repository_path")
-            )
+            access = service.register_view("run-1", WORKER, store.repository_path)
             spec = harness.spec(QUICK_PROGRAM, env=clone_environment(access.token))
             spec = spec.model_copy(update={"blackboard_clone_url": access.url})
             handle = harness.executor.start(spec, TASK, START_PACK, harness.sink)

@@ -259,12 +259,12 @@ class LadderEvalService:
             if token is None:
                 return False
             elif token.expires_at_seconds < self.clock.now_seconds():
-                del self.confirm_tokens[token_value]
+                self.confirm_tokens.pop(token_value)
                 return False
             elif token.caller != caller or token.candidate_hash != hash_value:
                 return False
             else:
-                del self.confirm_tokens[token_value]
+                self.confirm_tokens.pop(token_value)
                 return True
 
     def similar_items(self, caller: ActorId, text: str) -> tuple[SimilarItem, ...]:
@@ -428,7 +428,7 @@ class LadderEvalService:
                 if job.releases_hash:
                     with self.lock:
                         if self.claims_by_hash.get(job.candidate_hash) == job.claim_id:
-                            del self.claims_by_hash[job.candidate_hash]
+                            self.claims_by_hash.pop(job.candidate_hash)
                         else:
                             pass
                 else:
