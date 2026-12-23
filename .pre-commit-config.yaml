@@ -90,11 +90,11 @@ repos:
         files: ^docs/designs/.*\.md$
       # Check only. A setting, contract field or contract method needs a use outside
       # tests and test doubles. It reads the whole tree each time, so an exception that
-      # nothing needs any more is reported too.
+      # nothing needs any more is reported too. pre-commit skips a hook when a commit only
+      # deletes files, but the last use can go that way, so this one always runs.
       - id: unused-contracts
         name: settings and contract members are used in production
         entry: python3 scripts/check_unused_contracts.py
         language: system
-        types: [python]
-        files: ^vlah/|^scripts/check_unused_contracts\.py$
+        always_run: true
         pass_filenames: false
