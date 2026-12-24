@@ -65,16 +65,19 @@ def read_shown_lines(patch: str) -> frozenset[int]:
     """Give the line numbers of the new file that a patch shows."""
     shown_lines: set[int] = set()
     line_number = 0
-    for patch_line in patch.splitlines():
+    # Only a line feed ends a line of a patch. A form feed inside a line does not,
+    # though splitlines would break there.
+    for patch_line in patch.split("\n"):
         hunk_start = HUNK_PATTERN.match(patch_line)
         if hunk_start is not None:
             line_number = int(hunk_start[1])
-        elif patch_line.startswith(("-", "\\")):
-            # A removed line, or the note that a file does not end in a newline.
-            pass
-        else:
+        elif patch_line.startswith(("+", " ")):
             shown_lines.add(line_number)
             line_number += 1
+        else:
+            # A removed line, the note that a file does not end in a newline, or the
+            # nothing that is left of a file without a patch.
+            pass
     return frozenset(shown_lines)
 
 

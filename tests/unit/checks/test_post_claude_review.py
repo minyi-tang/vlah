@@ -19,12 +19,13 @@ from scripts.post_claude_review import (
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/claude-review.yml"
 HEAD = "01f2d5af3a4f3039acda19cc0deaf9533d072963"
-# The new file's lines 10 to 13 and 40 to 41. Line 11 replaces a removed line.
+# The new file's lines 10 to 13 and 40 to 41. Line 11 replaces a removed line, and has
+# a form feed and a line separator inside it, which do not end a line for git.
 PATCH = (
     "@@ -10,3 +10,4 @@ def lease():\n"
     " context\n"
     "-removed\n"
-    "+added\n"
+    "+added\x0c still line 11\u2028+and still\n"
     "+added\n"
     " \n"
     "@@ -39,2 +40,2 @@\n"
@@ -52,7 +53,11 @@ def finding(path: str, line: int) -> ClaudeFinding:
 def test_a_finding_is_a_line_comment_only_where_the_pull_request_shows_the_line() -> (
     None
 ):
-    """GitHub rejects the whole review if one comment is on a line outside the diff."""
+    """GitHub rejects the whole review if one comment is on a line outside the diff.
+
+    A form feed inside an added line once counted as the end of that line, so every
+    line after it had a number one too high.
+    """
     claude_review: ClaudeReview = {
         "summary": "Read the queue.",
         "findings": [
@@ -64,6 +69,7 @@ def test_a_finding_is_a_line_comment_only_where_the_pull_request_shows_the_line(
             finding("vlah/core/queue/leases.py", 14),
             finding("vlah/core/queue/leases.py", 42),
             # A file whose patch GitHub leaves out, and one the pull request leaves alone.
+            finding("docs/figure.png", 0),
             finding("docs/figure.png", 1),
             finding("vlah/core/queue/api.py", 10),
         ],
@@ -83,6 +89,7 @@ def test_a_finding_is_a_line_comment_only_where_the_pull_request_shows_the_line(
     for location in (
         "vlah/core/queue/leases.py:14",
         "vlah/core/queue/leases.py:42",
+        "docs/figure.png:0",
         "docs/figure.png:1",
         "vlah/core/queue/api.py:10",
     ):
