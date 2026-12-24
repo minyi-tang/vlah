@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Wait until someone other than the author has reviewed the latest commit.
 
-Copilot, Codex and collaborators count. The author's own review does not, and neither
-does a review of an older commit. The check passes once there is such a review and no
-reviewer is still at work. When the wait is over, one finished review is enough, so
-that a reviewer that is stuck does not hold up every merge. Without any it fails.
+Copilot, Codex, Claude and collaborators count. The author's own review does not, and
+neither does a review of an older commit. The check passes once there is such a review
+and no reviewer is still at work. When the wait is over, one finished review is enough,
+so that a reviewer that is stuck does not hold up every merge. Without any it fails.
 
 What a reviewer thinks of the change does not matter here. Comments are answered in
 their threads, and GitHub shows a request for changes next to the merge button. The
@@ -38,6 +38,14 @@ CODEX_LOGIN = "chatgpt-codex-connector[bot]"
 # Codex keeps one comment up to date with what it is doing. A review that found nothing
 # leaves no other trace.
 CODEX_STATE_PATTERN = re.compile(r"<!-- codex-review-state:v1 (\{.*\}) -->")
+# .github/workflows/claude-review.yml posts Claude's review with the token every
+# workflow has. Only that one starts its summary with this marker.
+ACTIONS_LOGIN = "github-actions[bot]"
+CLAUDE_REVIEW_MARKER = "<!-- claude-review -->"
+CLAUDE_RUN_PATH = ".github/workflows/claude-review.yml"
+# A reviewer that runs as a workflow of the commit it reviews is at work while that
+# run is.
+RUN_PATH_REVIEWERS = {COPILOT_RUN_PATH: "Copilot", CLAUDE_RUN_PATH: "Claude"}
 COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # Not among them: a review that was dismissed, or one that is still being written.
 SUBMITTED_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED"})
@@ -115,6 +123,11 @@ def read_progress(
                 pass
         elif login == CODEX_LOGIN:
             reviewers.add("Codex")
+        elif login == ACTIONS_LOGIN:
+            if review["body"].startswith(CLAUDE_REVIEW_MARKER):
+                reviewers.add("Claude")
+            else:
+                pass
         elif (
             login != pull_request.author
             and review["author_association"] in COLLABORATOR_ASSOCIATIONS
@@ -139,8 +152,9 @@ def read_progress(
         else:
             pass
     for run in runs:
-        if run["path"] == COPILOT_RUN_PATH and run["status"] != "completed":
-            working.add("Copilot")
+        reviewer = RUN_PATH_REVIEWERS.get(run["path"])
+        if reviewer is not None and run["status"] != "completed":
+            working.add(reviewer)
         else:
             pass
     return ReviewProgress(reviewers=frozenset(reviewers), working=frozenset(working))
@@ -202,8 +216,9 @@ def explain_missing_review(pull_request: PullRequest, progress: ReviewProgress) 
         return (
             f"Nobody but the author has reviewed {pull_request.head_commit[:7]}. Ask "
             "Codex with the comment @codex review, or Copilot with gh pr edit "
-            f"{pull_request.number} --add-reviewer @copilot, or ask a collaborator. "
-            "Then run this check again. If no reviewer is available, ask the maintainer "
+            f"{pull_request.number} --add-reviewer @copilot, or run the Claude review "
+            "workflow again, or ask a collaborator. Then run this check again. If no "
+            "reviewer is available, ask the maintainer "
             f"for the {REVIEW_WAIVED_LABEL} label."
         )
 
