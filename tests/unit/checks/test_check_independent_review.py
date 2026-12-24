@@ -8,6 +8,8 @@ import pytest
 
 from scripts import check_independent_review
 from scripts.check_independent_review import (
+    ASTRA_MARKER,
+    ASTRA_RUN_PATH,
     COPILOT_RUN_PATH,
     GitHubComment,
     GitHubReview,
@@ -24,6 +26,7 @@ PULL_REQUEST = PullRequest(
 )
 COPILOT = "copilot-pull-request-reviewer[bot]"
 CODEX = "chatgpt-codex-connector[bot]"
+ACTIONS = "github-actions[bot]"
 
 
 def review(
@@ -65,6 +68,11 @@ def codex_comment(
         (review(COPILOT, body="Copilot was unable to review this pull request"), set()),
         (review(COPILOT, body="<!-- ccr-overview-v2 -->", commit=OLDER), set()),
         (review(CODEX, body="### Codex Review"), {"Codex"}),
+        (review(ACTIONS, body=ASTRA_MARKER), {"Astra"}),
+        (review(ACTIONS, body=ASTRA_MARKER, commit=OLDER), set()),
+        (review(ACTIONS, body=ASTRA_MARKER, state="DISMISSED"), set()),
+        (review(ACTIONS, body="Unrelated automation"), set()),
+        (review("stranger", body=ASTRA_MARKER), set()),
         (review("colleague", association="COLLABORATOR", body="Fine."), {"colleague"}),
         # GitHub files a reply in a thread as a review of the latest commit.
         (review("colleague", association="COLLABORATOR"), set()),
@@ -114,11 +122,13 @@ def test_codex_reports_its_progress_in_a_comment(
     [
         ({"path": COPILOT_RUN_PATH, "status": "in_progress"}, {"Copilot"}),
         ({"path": COPILOT_RUN_PATH, "status": "completed"}, set()),
+        ({"path": ASTRA_RUN_PATH, "status": "queued"}, {"Astra"}),
+        ({"path": ASTRA_RUN_PATH, "status": "completed"}, set()),
         # Other workflows of the commit, this check's own among them.
         ({"path": ".github/workflows/ci.yml", "status": "in_progress"}, set()),
     ],
 )
-def test_copilot_is_at_work_while_its_run_is(run: GitHubRun, working: set[str]) -> None:
+def test_working_reviewers_follow_their_runs(run: GitHubRun, working: set[str]) -> None:
     progress = read_progress(PULL_REQUEST, [], comments=[], runs=[run])
     assert progress == ReviewProgress(working=frozenset(working))
 

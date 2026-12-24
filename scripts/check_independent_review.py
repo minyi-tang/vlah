@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Wait until someone other than the author has reviewed the latest commit.
 
-Copilot, Codex and collaborators count. The author's own review does not, and neither
-does a review of an older commit. The check passes once there is such a review and no
+Astra, Copilot, Codex and collaborators count. Reviews by the author or of older
+commits do not count. The check passes once there is such a review and no
 reviewer is still at work. When the wait is over, one finished review is enough, so
 that a reviewer that is stuck does not hold up every merge. Without any it fails.
 
@@ -28,6 +28,9 @@ REVIEW_WAIVED_LABEL = "review-waived"
 POLL_SECONDS = 20
 GITHUB_TIMEOUT_SECONDS = 60
 
+ASTRA_RUN_PATH = ".github/workflows/astra-review.yml"
+ACTIONS_LOGIN = "github-actions[bot]"
+ASTRA_MARKER = "<!-- vlah-astra-review:v1 -->"
 COPILOT_LOGIN = "copilot-pull-request-reviewer[bot]"
 # When Copilot cannot review, for lack of credits for example, it posts that as a
 # review too. A real one starts with this marker.
@@ -108,6 +111,15 @@ def read_progress(
         may_be_reply = review["state"] == "COMMENTED" and not review["body"]
         if review["commit_id"] != pull_request.head_commit or may_be_reply:
             pass
+        elif login == ACTIONS_LOGIN:
+            if (
+                login != pull_request.author
+                and review["state"] == "COMMENTED"
+                and review["body"].startswith(ASTRA_MARKER)
+            ):
+                reviewers.add("Astra")
+            else:
+                pass
         elif login == COPILOT_LOGIN:
             if review["body"].startswith(COPILOT_REVIEW_MARKER):
                 reviewers.add("Copilot")
@@ -139,7 +151,11 @@ def read_progress(
         else:
             pass
     for run in runs:
-        if run["path"] == COPILOT_RUN_PATH and run["status"] != "completed":
+        if run["status"] == "completed":
+            pass
+        elif run["path"] == ASTRA_RUN_PATH:
+            working.add("Astra")
+        elif run["path"] == COPILOT_RUN_PATH:
             working.add("Copilot")
         else:
             pass
