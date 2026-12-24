@@ -1,7 +1,7 @@
 name: Independent review
 
-# Waits until Copilot, Codex or a collaborator has reviewed the latest commit. A push
-# starts it again, because a review of older code says nothing about the new code.
+# Waits until Copilot, Codex, Claude or a collaborator has reviewed the latest commit. A
+# push starts it again, because a review of older code says nothing about the new code.
 on:
   pull_request:
     types:
@@ -14,7 +14,7 @@ on:
 
 permissions:
   contents: read
-  # To see whether Copilot's review is still running.
+  # To see whether Copilot's or Claude's review is still running.
   actions: read
   pull-requests: read
 
