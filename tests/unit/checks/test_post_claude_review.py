@@ -19,6 +19,7 @@ from scripts.post_claude_review import (
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/claude-review.yml"
 HEAD = "01f2d5af3a4f3039acda19cc0deaf9533d072963"
+BASE = "b76ff12e540fc6eec705bed6d92c9be8d71f522b"
 # The new file's lines 10 to 13 and 40 to 41. Line 11 replaces a removed line, and has
 # a form feed and a line separator inside it, which do not end a line for git.
 PATCH = (
@@ -137,16 +138,20 @@ def test_the_workflow_asks_claude_for_the_fields_this_script_reads() -> None:
 def test_the_review_goes_to_the_commit_of_the_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without a commit GitHub files a review under the newest one, which nobody read."""
+    """Without a commit GitHub files a review under the newest one, which nobody read.
+
+    The lines are checked against the diff of that commit too. The pull request's
+    list of files once served for that, and it shows a later push's lines when an
+    older run is started again.
+    """
     event_file = tmp_path / "event.json"
     event_file.write_text(
         json.dumps(
             {
                 "pull_request": {
                     "number": 215,
-                    "user": {"login": "author"},
+                    "base": {"sha": BASE},
                     "head": {"sha": HEAD},
-                    "labels": [],
                 }
             }
         )
@@ -167,7 +172,8 @@ def test_the_review_goes_to_the_commit_of_the_event(
 
     def read_pages(endpoint: str) -> str:
         pages_read.append(endpoint)
-        return json.dumps([CHANGED_FILES])
+        # A long comparison has more pages, and only the first has the files.
+        return json.dumps([{"files": CHANGED_FILES}, {"commits": []}])
 
     def post(
         command: list[str], *, input: str, check: bool, text: bool, timeout: float
@@ -178,7 +184,7 @@ def test_the_review_goes_to_the_commit_of_the_event(
     monkeypatch.setattr(post_claude_review, "read_github_pages", read_pages)
     monkeypatch.setattr(post_claude_review.subprocess, "run", post)
     assert post_claude_review.main() == 0
-    assert pages_read == ["repos/minyi-tang/vlah/pulls/215/files"]
+    assert pages_read == [f"repos/minyi-tang/vlah/compare/{BASE}...{HEAD}"]
     [(command, review_json)] = posted
     assert "repos/minyi-tang/vlah/pulls/215/reviews" in command
     review_request = json.loads(review_json)

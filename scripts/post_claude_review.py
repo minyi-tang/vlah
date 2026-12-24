@@ -20,7 +20,6 @@ from scripts.check_independent_review import (
     CLAUDE_REVIEW_MARKER,
     GITHUB_TIMEOUT_SECONDS,
     read_github_pages,
-    read_pull_request,
 )
 
 HUNK_PATTERN = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
@@ -115,15 +114,22 @@ def build_review(
 
 def main() -> int:
     repository = os.environ["GITHUB_REPOSITORY"]
-    pull_request = read_pull_request(Path(os.environ["GITHUB_EVENT_PATH"]))
+    event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+    pull_request = json.loads(event_path.read_text(encoding="utf-8"))["pull_request"]
+    pull_request_number = pull_request["number"]
+    base_commit = pull_request["base"]["sha"]
+    head_commit = pull_request["head"]["sha"]
     claude_review: ClaudeReview = json.loads(os.environ["CLAUDE_REVIEW"])
-    file_pages = json.loads(
-        read_github_pages(f"repos/{repository}/pulls/{pull_request.number}/files")
+    # The two commits whose diff Claude read. The pull request's own list of files
+    # follows later pushes, and GitHub rejects a comment on a line that only a newer
+    # diff shows. A comparison has its files on the first page only.
+    comparison_pages = json.loads(
+        read_github_pages(f"repos/{repository}/compare/{base_commit}...{head_commit}")
     )
     review_request = build_review(
         claude_review,
-        changed_files=[changed_file for page in file_pages for changed_file in page],
-        head_commit=pull_request.head_commit,
+        changed_files=comparison_pages[0]["files"],
+        head_commit=head_commit,
     )
     subprocess.run(
         [
@@ -131,7 +137,7 @@ def main() -> int:
             "api",
             "--method",
             "POST",
-            f"repos/{repository}/pulls/{pull_request.number}/reviews",
+            f"repos/{repository}/pulls/{pull_request_number}/reviews",
             "--input",
             "-",
         ],
@@ -141,7 +147,7 @@ def main() -> int:
         timeout=GITHUB_TIMEOUT_SECONDS,
     )
     print(
-        f"Posted Claude's review of {pull_request.head_commit[:7]}: "
+        f"Posted Claude's review of {head_commit[:7]}: "
         f"{len(claude_review['findings'])} findings, {len(review_request['comments'])} "
         "of them on a line."
     )
