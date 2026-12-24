@@ -145,9 +145,33 @@ If later commits change what the pull request does, update the title and descrip
 
 GitHub Copilot and Codex review pull requests by the [Code Review Rules](AGENTS.md#code-review-rules) in AGENTS.md. Copilot starts when a pull request opens and again after every push. Codex starts when someone comments `@codex review`; ask it once the pull request is open.
 
-- **Wait for a review of your latest commit.** The `independent-review` check waits up to 20 minutes for one by Copilot, Codex or a collaborator who is not the author. A collaborator's review counts if it approves, requests changes or has a summary.
+- **Wait for a review of your latest commit.** The `independent-review` check waits up to 20 minutes for one by Astra, Copilot, Codex or a collaborator who is not the author. A collaborator's review counts if it approves, requests changes or has a summary.
 - **Answer every comment in its thread.** Say what you changed, or why you disagree. Then resolve the thread. Don't answer by editing the description.
 - **Don't merge over a person's request for changes.** Wait until they approve.
 - **Ask again if no review came.** Run `gh pr edit <number> --add-reviewer @copilot`, or ask Codex. Then run the check again.
 
 If no reviewer is available, the maintainer can skip the review for one pull request with the `review-waived` label.
+
+### Automatic Astra review
+
+For pull requests into `main` from this repository, GPT-6.3 Astra reviews
+each new commit at high reasoning effort. Opening, reopening or marking a
+pull request ready also starts a review. Drafts, forks and runs triggered by
+Dependabot skip this workflow. Copilot and the manual Codex command still work.
+
+A maintainer enables paid reviews in **Settings → Secrets and variables →
+Actions** by adding the repository secret `OPENAI_API_KEY`. Use a dedicated
+OpenAI project with access to `gpt-6.3-astra` and the Responses API. Check
+its billing and usage alerts first. Each review sends the description,
+patches, file names, review rules, style guide and any requested source files
+to OpenAI. It can make up to three requests, each limited to 500,000 bytes of
+input context plus instructions and 16,384 output tokens including reasoning.
+A cancelled request may already have incurred a charge.
+
+The workflow uses the reviewer on the base commit. It starts working after
+the change that adds it lands on `main`. Missing credentials skip the review.
+A missing patch (including a binary file), an oversized diff or an API error
+fails the Astra job without satisfying the review check. Fix the cause and
+rerun **Astra review** from Actions, or use another reviewer. Removing the
+secret stops new paid reviews. Treat anyone who can edit workflows on a
+repository branch as trusted with repository secrets.
